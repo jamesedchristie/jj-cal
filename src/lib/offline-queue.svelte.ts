@@ -120,7 +120,12 @@ class OfflineQueue {
 					const res = await fetch(item.url, {
 						method: 'POST',
 						body: item.body,
-						headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+						headers: {
+							'Content-Type': 'application/x-www-form-urlencoded',
+							// Must look like a native form post. With the default */* SvelteKit
+							// treats it as a JSON page action and rejects it with a 405.
+							Accept: 'text/html'
+						}
 					});
 					if (res.ok) continue;
 					newFailures.push({ ...next, reason: 'server', status: res.status });
