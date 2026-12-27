@@ -455,22 +455,47 @@ export async function createListItem(
 	return rows[0];
 }
 
-export async function updateListItemText(db: DrizzleClient, id: string, text: string) {
-	await db.update(listItemsTable).set({ text }).where(eq(listItemsTable.id, id));
+export async function getListIdForItem(db: DrizzleClient, itemId: string): Promise<string | null> {
+	const rows = await db
+		.select({ listId: listItemsTable.listId })
+		.from(listItemsTable)
+		.where(eq(listItemsTable.id, itemId))
+		.limit(1);
+	return rows[0]?.listId ?? null;
+}
+
+// Item writes take the list the caller has checked access to, and only match
+// items in it. An item ID from any other list does nothing.
+const itemInList = (id: string, listId: string) =>
+	and(eq(listItemsTable.id, id), eq(listItemsTable.listId, listId));
+
+export async function updateListItemText(
+	db: DrizzleClient,
+	listId: string,
+	id: string,
+	text: string
+) {
+	await db.update(listItemsTable).set({ text }).where(itemInList(id, listId));
 }
 
 export async function updateListName(db: DrizzleClient, id: string, name: string) {
 	await db.update(listsTable).set({ name }).where(eq(listsTable.id, id));
 }
 
-export async function reorderListItems(db: DrizzleClient, orderedIds: string[]) {
+export async function reorderListItems(
+	db: DrizzleClient,
+	listIds: string[],
+	orderedIds: string[]
+) {
 	// One statement rather than one per item: this also runs on every add, and D1
 	// caps both queries per request and bound parameters per query.
 	const ids = JSON.stringify(orderedIds);
+	const lists = JSON.stringify(listIds);
 	await db.run(sql`
 		UPDATE list_item
 		SET sort_order = (SELECT key FROM json_each(${ids}) WHERE value = list_item.id)
 		WHERE id IN (SELECT value FROM json_each(${ids}))
+			AND list_id IN (SELECT value FROM json_each(${lists}))
 	`);
 }
 
@@ -511,6 +536,7 @@ export async function moveItemToRememberedSpot(db: DrizzleClient, listId: string
 	if (index === null) return;
 	await reorderListItems(
 		db,
+		[listId],
 		others.toSpliced(index, 0, item).map((i) => i.id)
 	);
 }
@@ -523,17 +549,22 @@ export async function reorderLists(db: DrizzleClient, orderedIds: string[]) {
 	);
 }
 
-export async function setListItemCompleted(db: DrizzleClient, id: string, completed: boolean) {
+export async function setListItemCompleted(
+	db: DrizzleClient,
+	listId: string,
+	id: string,
+	completed: boolean
+) {
 	const rows = await db
 		.update(listItemsTable)
 		.set({ completed, completedAt: completed ? new Date() : null })
-		.where(eq(listItemsTable.id, id))
+		.where(itemInList(id, listId))
 		.returning();
 	return rows[0];
 }
 
-export async function deleteListItem(db: DrizzleClient, id: string) {
-	await db.delete(listItemsTable).where(eq(listItemsTable.id, id));
+export async function deleteListItem(db: DrizzleClient, listId: string, id: string) {
+	await db.delete(listItemsTable).where(itemInList(id, listId));
 }
 
 export async function getEventsForMonth(
@@ -681,7 +712,7 @@ export async function getTaskItemsForUser(
 	if (todoLists.length === 0) return [];
 	const listIds = todoLists.map((l) => l.id);
 
-	const listNameMap = new Map(todoLists.map((l) => [l.id, l.name]));
+	const listById = new Map(todoLists.map((l) => [l.id, l]));
 
 	const rows = await db
 		.select()
@@ -699,7 +730,14 @@ export async function getTaskItemsForUser(
 		)
 		.orderBy(asc(listItemsTable.sortOrder), asc(listItemsTable.createdAt));
 
-	return rows.map((item) => ({ ...item, listName: listNameMap.get(item.listId) ?? '' }));
+	return rows.map((item) => {
+		const list = listById.get(item.listId);
+		return {
+			...item,
+			listName: list?.name ?? '',
+			canEdit: list !== undefined && list.role !== 'viewer'
+		};
+	});
 }
 
 // ---------------------------------------------------------------------------

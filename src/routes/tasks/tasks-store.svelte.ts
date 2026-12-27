@@ -111,6 +111,7 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 					id: input.id,
 					listId: input.listId,
 					listName: input.listName,
+					canEdit: true,
 					text: input.text,
 					completed: false,
 					completedAt: null,

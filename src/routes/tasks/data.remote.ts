@@ -11,6 +11,7 @@ import {
 	updateListItemText
 } from '$lib/server/db/queries';
 import type { RecurrenceInterval } from '$lib/server/db/schema';
+import { requireItemEditor, requireListEditor } from '$lib/server/list-access';
 import * as v from 'valibot';
 
 const recurrenceField = v.pipe(
@@ -86,6 +87,7 @@ export const addItem = form(
 	async ({ id, list_id, text, due_date, assigned_to_id, recurrence_interval }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
+		await requireListEditor(locals.db, list_id, locals.user.id);
 		await createListItem(locals.db, {
 			id: id ?? undefined,
 			listId: list_id,
@@ -109,7 +111,8 @@ export const editItem = form(
 	async ({ id, text }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await updateListItemText(locals.db, id, text.trim());
+		const listId = await requireItemEditor(locals.db, id, locals.user.id);
+		if (listId) await updateListItemText(locals.db, listId, id, text.trim());
 		void getTaskItems('mine').refresh();
 		void getTaskItems('all').refresh();
 	}
@@ -126,7 +129,8 @@ export const toggleItem = form(
 	async ({ id, completed }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await setListItemCompleted(locals.db, id, completed);
+		const listId = await requireItemEditor(locals.db, id, locals.user.id);
+		if (listId) await setListItemCompleted(locals.db, listId, id, completed);
 		void getTaskItems('mine').refresh();
 		void getTaskItems('all').refresh();
 	}
@@ -137,7 +141,8 @@ export const removeItem = form(
 	async ({ id }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await deleteListItem(locals.db, id);
+		const listId = await requireItemEditor(locals.db, id, locals.user.id);
+		if (listId) await deleteListItem(locals.db, listId, id);
 		void getTaskItems('mine').refresh();
 		void getTaskItems('all').refresh();
 	}
@@ -148,7 +153,11 @@ export const reorderItems = form(
 	async ({ ids }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await reorderListItems(locals.db, ids.split(','));
+		// The view mixes lists, and dragging one task submits all of them. Reorder
+		// what the user may edit and leave the rest, rather than reject the drag.
+		const lists = await getTodoListsForUser(locals.db, locals.user.id);
+		const editable = lists.filter((l) => l.role !== 'viewer').map((l) => l.id);
+		await reorderListItems(locals.db, editable, ids.split(','));
 		void getTaskItems('mine').refresh();
 		void getTaskItems('all').refresh();
 	}

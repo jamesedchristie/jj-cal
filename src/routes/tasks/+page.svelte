@@ -23,7 +23,8 @@
 	const recentlyCompleted = $derived(store.recentlyCompleted);
 	const archivedCompleted = $derived(store.archivedCompleted);
 
-	const todoLists = $derived(await getTodoLists());
+	// Only used to pick where a new task goes, so leave out view-only lists
+	const todoLists = $derived((await getTodoLists()).filter((l) => l.role !== 'viewer'));
 	const users = $derived(await getUsers());
 
 	// Default add-form target: the user's first owned list (or first accessible)
@@ -109,7 +110,7 @@
 				{@const status = item.dueDate ? dueDateStatus(item.dueDate) : null}
 				{@const assignee = userById(item.assignedToId ?? null)}
 				<li data-id={item.id} class:overdue={status === 'overdue'}>
-					<span class="drag-handle" aria-hidden="true">
+					<span class="drag-handle" class:locked={!item.canEdit} aria-hidden="true">
 						<svg
 							xmlns="http://www.w3.org/2000/svg"
 							viewBox="0 0 24 24"
@@ -129,7 +130,7 @@
 					<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, true))}>
 						<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
 						<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'true')} />
-						<button type="submit" class="check" aria-label="Mark complete">
+						<button type="submit" class="check" aria-label="Mark complete" disabled={!item.canEdit}>
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
 								viewBox="0 0 24 24"
@@ -144,7 +145,7 @@
 							</svg>
 						</button>
 					</form>
-					{#if editingId === item.id}
+					{#if editingId === item.id && item.canEdit}
 						<form
 							{...editItem.enhance((ctx) => {
 								const input = ctx.form.elements.namedItem('text') as HTMLInputElement | null;
@@ -175,6 +176,8 @@
 								}}
 							/>
 						</form>
+					{:else if !item.canEdit}
+						<span class="text">{item.text}</span>
 					{:else}
 						<span
 							class="text editable"
@@ -205,24 +208,26 @@
 							/>
 						</span>
 					{/if}
-					<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
-						<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
-						<button type="submit" class="delete" aria-label="Delete task">
-							<svg
-								xmlns="http://www.w3.org/2000/svg"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2"
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								aria-hidden="true"
-							>
-								<line x1="18" y1="6" x2="6" y2="18" />
-								<line x1="6" y1="6" x2="18" y2="18" />
-							</svg>
-						</button>
-					</form>
+					{#if item.canEdit}
+						<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
+							<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
+							<button type="submit" class="delete" aria-label="Delete task">
+								<svg
+									xmlns="http://www.w3.org/2000/svg"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									aria-hidden="true"
+								>
+									<line x1="18" y1="6" x2="6" y2="18" />
+									<line x1="6" y1="6" x2="18" y2="18" />
+								</svg>
+							</button>
+						</form>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -237,7 +242,12 @@
 							<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, false))}>
 								<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
 								<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'false')} />
-								<button type="submit" class="check done" aria-label="Mark incomplete">
+								<button
+									type="submit"
+									class="check done"
+									aria-label="Mark incomplete"
+									disabled={!item.canEdit}
+								>
 									<svg
 										xmlns="http://www.w3.org/2000/svg"
 										viewBox="0 0 24 24"
@@ -263,23 +273,25 @@
 									/>
 								</span>
 							{/if}
-							<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
-								<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
-								<button type="submit" class="delete" aria-label="Delete task">
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-									</svg>
-								</button>
-							</form>
+							{#if item.canEdit}
+								<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
+									<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
+									<button type="submit" class="delete" aria-label="Delete task">
+										<svg
+											xmlns="http://www.w3.org/2000/svg"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											aria-hidden="true"
+										>
+											<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+										</svg>
+									</button>
+								</form>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -296,7 +308,12 @@
 							<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, false))}>
 								<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
 								<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'false')} />
-								<button type="submit" class="check done" aria-label="Mark incomplete">
+								<button
+									type="submit"
+									class="check done"
+									aria-label="Mark incomplete"
+									disabled={!item.canEdit}
+								>
 									<svg
 										xmlns="http://www.w3.org/2000/svg"
 										viewBox="0 0 24 24"
@@ -322,23 +339,25 @@
 									/>
 								</span>
 							{/if}
-							<form {...removeItem.enhance(store.removeHandler(item.id))}>
-								<input {...removeItem.fields.id.as('hidden', item.id)} />
-								<button type="submit" class="delete" aria-label="Delete task">
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-										aria-hidden="true"
-									>
-										<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-									</svg>
-								</button>
-							</form>
+							{#if item.canEdit}
+								<form {...removeItem.enhance(store.removeHandler(item.id))}>
+									<input {...removeItem.fields.id.as('hidden', item.id)} />
+									<button type="submit" class="delete" aria-label="Delete task">
+										<svg
+											xmlns="http://www.w3.org/2000/svg"
+											viewBox="0 0 24 24"
+											fill="none"
+											stroke="currentColor"
+											stroke-width="2"
+											stroke-linecap="round"
+											stroke-linejoin="round"
+											aria-hidden="true"
+										>
+											<line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+										</svg>
+									</button>
+								</form>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -802,14 +821,19 @@
 			height: var(--space-6);
 		}
 
-		&:hover {
+		&:hover:enabled {
 			color: var(--color-text-muted);
+		}
+
+		&:disabled {
+			cursor: default;
+			opacity: 0.4;
 		}
 
 		&.done {
 			color: var(--color-success);
 
-			&:hover {
+			&:hover:enabled {
 				color: var(--color-accent);
 			}
 		}
@@ -977,6 +1001,11 @@
 			width: var(--space-4);
 			height: var(--space-4);
 		}
+	}
+
+	/* Keeps its width so view-only rows line up with the rest. */
+	.drag-handle.locked {
+		visibility: hidden;
 	}
 
 	li:hover .drag-handle,
