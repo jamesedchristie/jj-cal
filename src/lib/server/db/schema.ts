@@ -159,15 +159,31 @@ export const mealsTable = sqliteTable(
 	(t) => [index('meal_list_idx').on(t.listId)]
 );
 
-export const mealPlanEntriesTable = sqliteTable(
-	'meal_plan_entry',
+export const mealPlansTable = sqliteTable(
+	'meal_plan',
 	{
 		id: text('id').primaryKey(),
 		listId: text('list_id')
 			.notNull()
 			.references(() => listsTable.id, { onDelete: 'cascade' }),
 		// ISO date string YYYY-MM-DD — date only, no time component
-		date: text('date').notNull(),
+		startDate: text('start_date').notNull(),
+		days: integer('days').notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_plan_list_idx').on(t.listId)]
+);
+
+export const mealPlanDinnersTable = sqliteTable(
+	'meal_plan_dinner',
+	{
+		id: text('id').primaryKey(),
+		planId: text('plan_id')
+			.notNull()
+			.references(() => mealPlansTable.id, { onDelete: 'cascade' }),
+		// Days after the plan's start: 0 is the first
+		day: integer('day').notNull(),
 		// null means free text ("Leftovers"), or a meal that has since been deleted
 		mealId: text('meal_id').references(() => mealsTable.id, { onDelete: 'set null' }),
 		// Always what to display. Kept in step with the meal's name while it exists.
@@ -175,7 +191,7 @@ export const mealPlanEntriesTable = sqliteTable(
 		createdById: text('created_by_id').notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
 	},
-	(t) => [index('meal_plan_entry_list_date_idx').on(t.listId, t.date)]
+	(t) => [index('meal_plan_dinner_plan_idx').on(t.planId)]
 );
 
 // Budgeting feature

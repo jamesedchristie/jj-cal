@@ -4,13 +4,15 @@
 	import { itemKey } from '$lib/item-order';
 	import { formatDate } from '$lib/week';
 	import { tick, untrack } from 'svelte';
-	import type { Meal, PlanEntry } from './meals-store.svelte';
+	import type { Dinner, Meal } from './meals-store.svelte';
 
 	interface Props {
 		/** null when creating one */
 		meal: Meal | null;
 		/** The dinner it was opened from, if any */
-		entry: PlanEntry | null;
+		dinner: Dinner | null;
+		/** The day that dinner is planned for */
+		date: string | null;
 		knownNames: string[];
 		onSave: (name: string, ingredients: string[]) => void;
 		onRemoveFromPlan: () => void;
@@ -18,10 +20,11 @@
 		onClose: () => void;
 	}
 
-	let { meal, entry, knownNames, onSave, onRemoveFromPlan, onDelete, onClose }: Props = $props();
+	let { meal, dinner, date, knownNames, onSave, onRemoveFromPlan, onDelete, onClose }: Props =
+		$props();
 
 	// Editing a draft: later refreshes mustn't overwrite what's being typed
-	let name = $state(untrack(() => meal?.name ?? entry?.title ?? ''));
+	let name = $state(untrack(() => meal?.name ?? dinner?.title ?? ''));
 	let ingredients = $state(untrack(() => [...(meal?.ingredients ?? [])]));
 	let text = $state('');
 	let inputEl = $state<HTMLInputElement>();
@@ -53,8 +56,8 @@
 	}
 </script>
 
-<BottomSheet title={meal ? 'Edit meal' : entry ? entry.title : 'New meal'} {onClose}>
-	{#if entry && !meal}
+<BottomSheet title={meal ? 'Edit meal' : dinner ? dinner.title : 'New meal'} {onClose}>
+	{#if dinner && !meal}
 		<p class="hint">Add the ingredients to save this as a meal you can use again.</p>
 	{/if}
 
@@ -120,9 +123,9 @@
 		</div>
 	{/if}
 
-	{#if entry}
+	{#if dinner && date}
 		<button type="button" class="danger" onclick={onRemoveFromPlan}>
-			Remove from {formatDate(entry.date, { weekday: 'long' })}
+			Remove from {formatDate(date, { weekday: 'long' })}
 		</button>
 	{:else if meal}
 		<button type="button" class="danger" onclick={onDelete}>Delete meal</button>

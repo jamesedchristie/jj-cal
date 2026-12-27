@@ -15,7 +15,7 @@
 
 	// Explicit choices only; anything untouched follows the default
 	let choices = $state<Record<string, boolean>>({});
-	const isTicked = (i: Ingredient) => !i.onList && (choices[i.key] ?? !i.boughtAt);
+	const isTicked = (i: Ingredient) => !i.onList && (choices[i.key] ?? !(i.boughtAt || i.past));
 	const chosen = $derived(ingredients.filter(isTicked));
 
 	const sydneyDay = (d: Date) =>
@@ -26,7 +26,7 @@
 	function note(i: Ingredient): string {
 		if (i.onList) return 'Already on the list';
 		if (i.boughtAt) return `Ticked off ${sydneyDay(i.boughtAt)}`;
-		return i.meals.join(', ');
+		return i.past ? `Already had ${i.meals.join(', ')}` : i.meals.join(', ');
 	}
 </script>
 

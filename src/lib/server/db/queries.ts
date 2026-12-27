@@ -1,6 +1,6 @@
 import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
 import { isEffectivelyComplete } from '$lib/recurrence';
-import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { type DrizzleClient } from '.';
 import {
 	budgetItemsTable,
@@ -11,7 +11,8 @@ import {
 	invitesTable,
 	listItemsTable,
 	listsTable,
-	mealPlanEntriesTable,
+	mealPlanDinnersTable,
+	mealPlansTable,
 	mealsTable,
 	type BudgetFrequency,
 	type BudgetItemType,
@@ -906,15 +907,20 @@ export async function deleteExpense(db: DrizzleClient, id: string) {
 // jj-cal-gr8i: meal planning
 // ---------------------------------------------------------------------------
 
+const plansOfList = (db: DrizzleClient, listId: string) =>
+	db.select({ id: mealPlansTable.id }).from(mealPlansTable).where(eq(mealPlansTable.listId, listId));
+
 /** Saved meals with the date each was last planned for, up to and including `today`. */
 export async function getMealsForList(db: DrizzleClient, listId: string, today: string) {
+	const date = sql<string>`date(${mealPlansTable.startDate}, ${mealPlanDinnersTable.day} || ' days')`;
 	const [meals, history] = await Promise.all([
 		db.select().from(mealsTable).where(eq(mealsTable.listId, listId)).orderBy(asc(mealsTable.name)),
 		db
-			.select({ mealId: mealPlanEntriesTable.mealId, date: max(mealPlanEntriesTable.date) })
-			.from(mealPlanEntriesTable)
-			.where(and(eq(mealPlanEntriesTable.listId, listId), lte(mealPlanEntriesTable.date, today)))
-			.groupBy(mealPlanEntriesTable.mealId)
+			.select({ mealId: mealPlanDinnersTable.mealId, date: sql<string>`max(${date})` })
+			.from(mealPlanDinnersTable)
+			.innerJoin(mealPlansTable, eq(mealPlansTable.id, mealPlanDinnersTable.planId))
+			.where(and(eq(mealPlansTable.listId, listId), lte(date, today)))
+			.groupBy(mealPlanDinnersTable.mealId)
 	]);
 	const lastHad = new Map(history.map((h) => [h.mealId, h.date]));
 	return meals.map(({ id, name, ingredients }) => ({
@@ -925,58 +931,103 @@ export async function getMealsForList(db: DrizzleClient, listId: string, today: 
 	}));
 }
 
-/** Plan entries with from <= date < until. */
-export async function getMealPlan(db: DrizzleClient, listId: string, from: string, until: string) {
-	return db
-		.select({
-			id: mealPlanEntriesTable.id,
-			date: mealPlanEntriesTable.date,
-			mealId: mealPlanEntriesTable.mealId,
-			title: mealPlanEntriesTable.title
-		})
-		.from(mealPlanEntriesTable)
-		.where(
-			and(
-				eq(mealPlanEntriesTable.listId, listId),
-				gte(mealPlanEntriesTable.date, from),
-				lt(mealPlanEntriesTable.date, until)
-			)
-		)
-		.orderBy(asc(mealPlanEntriesTable.date), asc(mealPlanEntriesTable.createdAt));
+/** Every plan for the list with its dinners, oldest first. */
+export async function getMealPlans(db: DrizzleClient, listId: string) {
+	const [plans, dinners] = await Promise.all([
+		db
+			.select({
+				id: mealPlansTable.id,
+				startDate: mealPlansTable.startDate,
+				days: mealPlansTable.days
+			})
+			.from(mealPlansTable)
+			.where(eq(mealPlansTable.listId, listId))
+			.orderBy(asc(mealPlansTable.startDate), asc(mealPlansTable.createdAt)),
+		db
+			.select({
+				id: mealPlanDinnersTable.id,
+				planId: mealPlanDinnersTable.planId,
+				day: mealPlanDinnersTable.day,
+				mealId: mealPlanDinnersTable.mealId,
+				title: mealPlanDinnersTable.title
+			})
+			.from(mealPlanDinnersTable)
+			.where(inArray(mealPlanDinnersTable.planId, plansOfList(db, listId)))
+			.orderBy(asc(mealPlanDinnersTable.day), asc(mealPlanDinnersTable.createdAt))
+	]);
+	return plans.map((plan) => ({
+		...plan,
+		dinners: dinners.filter((d) => d.planId === plan.id)
+	}));
 }
 
-export async function createMealPlanEntry(
+/** Create a plan, or change its start day or length. */
+export async function saveMealPlan(
+	db: DrizzleClient,
+	plan: { id: string; listId: string; startDate: string; days: number; createdById: string }
+) {
+	await db
+		.insert(mealPlansTable)
+		.values({ ...plan, createdAt: new Date() })
+		.onConflictDoUpdate({
+			target: mealPlansTable.id,
+			set: { startDate: plan.startDate, days: plan.days },
+			setWhere: eq(mealPlansTable.listId, plan.listId)
+		});
+}
+
+export async function deleteMealPlan(db: DrizzleClient, listId: string, id: string) {
+	const removed = await db
+		.delete(mealPlansTable)
+		.where(and(eq(mealPlansTable.id, id), eq(mealPlansTable.listId, listId)))
+		.returning({ id: mealPlansTable.id });
+	if (removed.length === 0) return;
+	await db.delete(mealPlanDinnersTable).where(eq(mealPlanDinnersTable.planId, id));
+}
+
+export async function createMealPlanDinner(
 	db: DrizzleClient,
 	input: {
 		id: string;
 		listId: string;
-		date: string;
+		planId: string;
+		day: number;
 		mealId: string | null;
 		title: string;
 		createdById: string;
 	}
 ) {
-	// Only link meals from this list. If it was deleted meanwhile, keep the title.
-	const [meal] = input.mealId
-		? await db
-				.select({ id: mealsTable.id })
-				.from(mealsTable)
-				.where(and(eq(mealsTable.id, input.mealId), eq(mealsTable.listId, input.listId)))
-				.limit(1)
-		: [];
+	const { listId, ...dinner } = input;
+	const [plans, meals] = await Promise.all([
+		db
+			.select({ id: mealPlansTable.id })
+			.from(mealPlansTable)
+			.where(and(eq(mealPlansTable.id, dinner.planId), eq(mealPlansTable.listId, listId))),
+		// Only link meals from this list. If it was deleted meanwhile, keep the title.
+		db
+			.select({ id: mealsTable.id })
+			.from(mealsTable)
+			.where(and(eq(mealsTable.id, dinner.mealId ?? ''), eq(mealsTable.listId, listId)))
+	]);
+	if (plans.length === 0) return; // deleted meanwhile, or not this list's
 	await db
-		.insert(mealPlanEntriesTable)
-		.values({ ...input, mealId: meal?.id ?? null, createdAt: new Date() })
+		.insert(mealPlanDinnersTable)
+		.values({ ...dinner, mealId: meals[0]?.id ?? null, createdAt: new Date() })
 		.onConflictDoNothing();
 }
 
-export async function deleteMealPlanEntry(db: DrizzleClient, listId: string, id: string) {
+export async function deleteMealPlanDinner(db: DrizzleClient, listId: string, id: string) {
 	await db
-		.delete(mealPlanEntriesTable)
-		.where(and(eq(mealPlanEntriesTable.id, id), eq(mealPlanEntriesTable.listId, listId)));
+		.delete(mealPlanDinnersTable)
+		.where(
+			and(
+				eq(mealPlanDinnersTable.id, id),
+				inArray(mealPlanDinnersTable.planId, plansOfList(db, listId))
+			)
+		);
 }
 
-/** Create or update a meal, optionally linking the plan entry it was created from. */
+/** Create or update a meal, optionally linking the dinner it was created from. */
 export async function saveMeal(
 	db: DrizzleClient,
 	input: {
@@ -985,10 +1036,10 @@ export async function saveMeal(
 		name: string;
 		ingredients: string[];
 		createdById: string;
-		entryId: string | null;
+		dinnerId: string | null;
 	}
 ) {
-	const { entryId, ...meal } = input;
+	const { dinnerId, ...meal } = input;
 	const saved = await db
 		.insert(mealsTable)
 		.values({ ...meal, createdAt: new Date() })
@@ -1001,24 +1052,24 @@ export async function saveMeal(
 	if (saved.length === 0) return;
 
 	await db
-		.update(mealPlanEntriesTable)
+		.update(mealPlanDinnersTable)
 		.set({ mealId: meal.id, title: meal.name })
 		.where(
 			and(
-				eq(mealPlanEntriesTable.listId, meal.listId),
+				inArray(mealPlanDinnersTable.planId, plansOfList(db, meal.listId)),
 				or(
-					eq(mealPlanEntriesTable.mealId, meal.id),
-					entryId ? eq(mealPlanEntriesTable.id, entryId) : undefined
+					eq(mealPlanDinnersTable.mealId, meal.id),
+					dinnerId ? eq(mealPlanDinnersTable.id, dinnerId) : undefined
 				)
 			)
 		);
 }
 
-/** Past and future plan entries keep their title; only the link is dropped. */
+/** Dinners in past and future plans keep their title; only the link is dropped. */
 export async function deleteMeal(db: DrizzleClient, listId: string, id: string) {
 	await db
-		.update(mealPlanEntriesTable)
+		.update(mealPlanDinnersTable)
 		.set({ mealId: null })
-		.where(and(eq(mealPlanEntriesTable.mealId, id), eq(mealPlanEntriesTable.listId, listId)));
+		.where(and(eq(mealPlanDinnersTable.mealId, id), inArray(mealPlanDinnersTable.planId, plansOfList(db, listId))));
 	await db.delete(mealsTable).where(and(eq(mealsTable.id, id), eq(mealsTable.listId, listId)));
 }

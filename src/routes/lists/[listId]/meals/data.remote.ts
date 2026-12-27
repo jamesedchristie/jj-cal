@@ -1,17 +1,20 @@
-import { command, getRequestEvent, query, requested } from '$app/server';
+import { command, getRequestEvent, query } from '$app/server';
 import {
 	addNamesToList,
-	createMealPlanEntry,
+	createMealPlanDinner,
 	deleteMeal,
-	deleteMealPlanEntry,
-	getMealPlan,
+	deleteMealPlan,
+	deleteMealPlanDinner,
+	getMealPlans,
 	getMealsForList,
-	saveMeal
+	saveMeal,
+	saveMealPlan
 } from '$lib/server/db/queries';
 import { requireListAccess, requireListEditor } from '$lib/server/list-access';
-import { addDays, sydneyToday, weekStart } from '$lib/week';
+import { sydneyToday } from '$lib/week';
 import * as v from 'valibot';
 import { getItems } from '../data.remote';
+import { MAX_DAYS } from './limits';
 
 const id = v.pipe(v.string(), v.nonEmpty(), v.maxLength(100));
 const date = v.pipe(v.string(), v.isoDate());
@@ -33,50 +36,72 @@ export const getMeals = query(v.object({ listId: id }), async ({ listId }) => {
 	return getMealsForList(db, listId, sydneyToday());
 });
 
-/** One week of the plan. `from` is always a Monday. */
-export const getPlan = query(v.object({ listId: id, from: date }), async ({ listId, from }) => {
+export const getPlans = query(v.object({ listId: id }), async ({ listId }) => {
 	const { db } = await authorise(listId, 'view');
-	return getMealPlan(db, listId, from, addDays(from, 7));
+	return getMealPlans(db, listId);
 });
 
-function refreshPlan(listId: string, date: string) {
-	void getPlan({ listId, from: weekStart(date) }).refresh();
-	void getMeals({ listId }).refresh(); // for "last had"
+function refresh(listId: string) {
+	void getPlans({ listId }).refresh();
+	void getMeals({ listId }).refresh(); // "last had" depends on the plans
 }
 
-export const addToPlan = command(
-	v.object({ id, listId: id, date, mealId: v.nullable(id), title: name }),
-	async (entry) => {
-		const { db, userId } = await authorise(entry.listId, 'edit');
-		await createMealPlanEntry(db, { ...entry, createdById: userId });
-		refreshPlan(entry.listId, entry.date);
+/** Creates the plan if it doesn't exist yet. */
+export const updatePlan = command(
+	v.object({
+		id,
+		listId: id,
+		startDate: date,
+		days: v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(MAX_DAYS))
+	}),
+	async (plan) => {
+		const { db, userId } = await authorise(plan.listId, 'edit');
+		await saveMealPlan(db, { ...plan, createdById: userId });
+		refresh(plan.listId);
 	}
 );
 
-export const removeFromPlan = command(
-	v.object({ id, listId: id, date }),
-	async ({ id, listId, date }) => {
-		const { db } = await authorise(listId, 'edit');
-		await deleteMealPlanEntry(db, listId, id);
-		refreshPlan(listId, date);
+export const removePlan = command(v.object({ id, listId: id }), async ({ id, listId }) => {
+	const { db } = await authorise(listId, 'edit');
+	await deleteMealPlan(db, listId, id);
+	refresh(listId);
+});
+
+export const addDinner = command(
+	v.object({
+		id,
+		listId: id,
+		planId: id,
+		day: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(MAX_DAYS - 1)),
+		mealId: v.nullable(id),
+		title: name
+	}),
+	async (dinner) => {
+		const { db, userId } = await authorise(dinner.listId, 'edit');
+		await createMealPlanDinner(db, { ...dinner, createdById: userId });
+		refresh(dinner.listId);
 	}
 );
+
+export const removeDinner = command(v.object({ id, listId: id }), async ({ id, listId }) => {
+	const { db } = await authorise(listId, 'edit');
+	await deleteMealPlanDinner(db, listId, id);
+	refresh(listId);
+});
 
 export const updateMeal = command(
-	v.object({ id, listId: id, name, ingredients: names, entryId: v.nullable(id) }),
+	v.object({ id, listId: id, name, ingredients: names, dinnerId: v.nullable(id) }),
 	async (meal) => {
 		const { db, userId } = await authorise(meal.listId, 'edit');
 		await saveMeal(db, { ...meal, createdById: userId });
-		void getMeals({ listId: meal.listId }).refresh();
-		await requested(getPlan, 1).refreshAll();
+		refresh(meal.listId);
 	}
 );
 
 export const removeMeal = command(v.object({ id, listId: id }), async ({ id, listId }) => {
 	const { db } = await authorise(listId, 'edit');
 	await deleteMeal(db, listId, id);
-	void getMeals({ listId }).refresh();
-	await requested(getPlan, 1).refreshAll();
+	refresh(listId);
 });
 
 export const addToGroceries = command(

@@ -3,45 +3,53 @@ import { getToastService, ToastMessage } from '$lib/components/toast/toastServic
 import { itemKey } from '$lib/item-order';
 import { offlineQueue } from '$lib/offline-queue.svelte';
 import { isEffectivelyComplete } from '$lib/recurrence';
+import { addDays } from '$lib/week';
 import { getItems } from '../data.remote';
 import {
+	addDinner,
 	addToGroceries,
-	addToPlan,
 	getMeals,
-	getPlan,
-	removeFromPlan,
+	getPlans,
+	removeDinner,
 	removeMeal,
-	updateMeal
+	removePlan,
+	updateMeal,
+	updatePlan
 } from './data.remote';
 
 export type Meal = Awaited<ReturnType<typeof getMeals>>[number];
-export type PlanEntry = Awaited<ReturnType<typeof getPlan>>[number];
+export type Plan = Awaited<ReturnType<typeof getPlans>>[number];
+export type Dinner = Plan['dinners'][number];
 
 export type Ingredient = {
 	key: string;
 	text: string;
 	/** Names of the planned meals that need it. */
 	meals: string[];
+	/** Only needed for dinners from days gone by. */
+	past: boolean;
 	onList: boolean;
 	/** Set if it was ticked off recently, so there's probably still some at home. */
 	boughtAt: Date | null;
 };
 
-/** Shorter than a week, so last week's shop doesn't count. */
+/** Shorter than a week, so the last plan's shop doesn't count. */
 const RECENTLY_BOUGHT_MS = 5 * 24 * 60 * 60 * 1000;
 
 // Register each command so writes queued while offline can be replayed by key.
-offlineQueue.registerCommand('meals:addToPlan', (args) => addToPlan(args as never));
-offlineQueue.registerCommand('meals:removeFromPlan', (args) => removeFromPlan(args as never));
+offlineQueue.registerCommand('meals:updatePlan', (args) => updatePlan(args as never));
+offlineQueue.registerCommand('meals:removePlan', (args) => removePlan(args as never));
+offlineQueue.registerCommand('meals:addDinner', (args) => addDinner(args as never));
+offlineQueue.registerCommand('meals:removeDinner', (args) => removeDinner(args as never));
 offlineQueue.registerCommand('meals:updateMeal', (args) => updateMeal(args as never));
 offlineQueue.registerCommand('meals:removeMeal', (args) => removeMeal(args as never));
 offlineQueue.registerCommand('meals:addToGroceries', (args) => addToGroceries(args as never));
 
-export function createMealsStore(listId: string, getFrom: () => string) {
+export function createMealsStore(listId: string) {
 	const toast = getToastService();
 	const offlineReleases = new Set<() => void>();
 
-	const planQuery = () => getPlan({ listId, from: getFrom() });
+	const plansQuery = () => getPlans({ listId });
 	const mealsQuery = () => getMeals({ listId });
 
 	$effect(() =>
@@ -50,7 +58,7 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 			offlineReleases.clear();
 			// Fresh data first, then drop the overrides (see list-store)
 			await Promise.allSettled([
-				planQuery().refresh(),
+				plansQuery().refresh(),
 				mealsQuery().refresh(),
 				getItems().refresh()
 			]);
@@ -58,13 +66,13 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 		})
 	);
 
-	const plan = $derived<PlanEntry[]>(planQuery().current ?? []);
+	const plans = $derived<Plan[] | undefined>(plansQuery().current);
 	const meals = $derived<Meal[]>(mealsQuery().current ?? []);
 	const items = $derived(getItems().current ?? []);
 	// SvelteKit discards a query once nothing on screen reads it. Meals and items are
 	// often only read by an open sheet, so without this, closing the sheet would
 	// leave them stuck on old data.
-	$effect(() => void [plan, meals, items]);
+	$effect(() => void [plans, meals, items]);
 	const mealById = $derived(new Map(meals.map((m) => [m.id, m])));
 
 	/** Runs the command, or queues it if offline. Resolves to null if it failed. */
@@ -89,8 +97,9 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 	}
 
 	return {
-		get plan() {
-			return plan;
+		/** Oldest first. Undefined until loaded. */
+		get plans() {
+			return plans;
 		},
 		get meals() {
 			return meals;
@@ -106,12 +115,12 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 			return [...names.values()];
 		},
 
-		mealFor(entry: PlanEntry): Meal | null {
-			return entry.mealId ? (mealById.get(entry.mealId) ?? null) : null;
+		mealFor(dinner: Dinner): Meal | null {
+			return dinner.mealId ? (mealById.get(dinner.mealId) ?? null) : null;
 		},
 
-		/** Everything needed for this week's dinners from `since` onwards, once each. */
-		ingredientsSince(since: string): Ingredient[] {
+		/** Everything the plan's dinners need, once each. */
+		ingredientsFor(plan: Plan, today: string): Ingredient[] {
 			const showing = new Set(
 				items.filter((i) => !isEffectivelyComplete(i)).map((i) => itemKey(i.text))
 			);
@@ -123,20 +132,23 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 			}
 
 			const out = new Map<string, Ingredient>();
-			for (const entry of plan) {
-				const meal = entry.mealId ? mealById.get(entry.mealId) : undefined;
-				if (!meal || entry.date < since) continue;
+			for (const dinner of plan.dinners) {
+				const meal = this.mealFor(dinner);
+				if (!meal) continue;
+				const past = addDays(plan.startDate, dinner.day) < today;
 				for (const text of meal.ingredients) {
 					const key = itemKey(text);
 					const existing = out.get(key);
-					if (existing) {
+					if (existing && existing.past === past) {
 						if (!existing.meals.includes(meal.name)) existing.meals.push(meal.name);
 						continue;
 					}
+					// Dinners come in day order, so this one is still ahead: it's the one that counts
 					out.set(key, {
 						key,
 						text,
 						meals: [meal.name],
+						past,
 						onList: showing.has(key),
 						boughtAt: bought.get(key) ?? null
 					});
@@ -145,44 +157,85 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 			return [...out.values()];
 		},
 
-		addToPlan(date: string, title: string, mealId: string | null) {
-			const entry = { id: crypto.randomUUID(), date, title, mealId };
-			const args = { ...entry, listId };
-			const override = planQuery().withOverride((plan) => [
-				...plan.filter((e) => e.id !== entry.id),
-				entry
-			]);
+		/** Creates the plan, or updates the one with the same ID. */
+		savePlan(input: { id: string; startDate: string; days: number }) {
+			const { id, startDate, days } = input;
+			const args = { id, startDate, days, listId };
+			const override = plansQuery().withOverride((plans) => {
+				const dinners = plans.find((p) => p.id === id)?.dinners ?? [];
+				return [...plans.filter((p) => p.id !== id), { id, startDate, days, dinners }].sort(
+					(a, b) => a.startDate.localeCompare(b.startDate)
+				);
+			});
 			return dispatch(
-				'meals:addToPlan',
+				'meals:updatePlan',
 				args,
-				() => addToPlan(args).updates(override),
+				() => updatePlan(args).updates(override),
+				[override],
+				'Failed to save plan'
+			);
+		},
+
+		removePlan(id: string) {
+			const args = { id, listId };
+			const override = plansQuery().withOverride((plans) => plans.filter((p) => p.id !== id));
+			return dispatch(
+				'meals:removePlan',
+				args,
+				() => removePlan(args).updates(override),
+				[override],
+				'Failed to delete plan'
+			);
+		},
+
+		addDinner(planId: string, day: number, title: string, mealId: string | null) {
+			const dinner = { id: crypto.randomUUID(), planId, day, title, mealId };
+			const args = { ...dinner, listId };
+			const override = plansQuery().withOverride((plans) =>
+				plans.map((p) =>
+					p.id === planId
+						? {
+								...p,
+								dinners: [...p.dinners.filter((d) => d.id !== dinner.id), dinner].sort(
+									(a, b) => a.day - b.day
+								)
+							}
+						: p
+				)
+			);
+			return dispatch(
+				'meals:addDinner',
+				args,
+				() => addDinner(args).updates(override),
 				[override],
 				'Failed to add dinner'
 			);
 		},
 
-		removeFromPlan({ id, date }: PlanEntry) {
-			const args = { id, date, listId };
-			const override = planQuery().withOverride((plan) => plan.filter((e) => e.id !== id));
+		removeDinner(id: string) {
+			const args = { id, listId };
+			const override = plansQuery().withOverride((plans) =>
+				plans.map((p) => ({ ...p, dinners: p.dinners.filter((d) => d.id !== id) }))
+			);
 			return dispatch(
-				'meals:removeFromPlan',
+				'meals:removeDinner',
 				args,
-				() => removeFromPlan(args).updates(override),
+				() => removeDinner(args).updates(override),
 				[override],
 				'Failed to remove dinner'
 			);
 		},
 
-		/** Creates the meal if `id` is null, linking it to the plan entry it came from. */
+		/** Creates the meal if `id` is null, linking it to the dinner it came from. */
 		saveMeal(input: {
 			id: string | null;
 			name: string;
 			ingredients: string[];
-			entryId: string | null;
+			dinnerId: string | null;
 		}) {
-			const { name, ingredients, entryId } = input;
+			const { name, ingredients, dinnerId } = input;
 			const id = input.id ?? crypto.randomUUID();
-			const args = { id, name, ingredients, entryId, listId };
+			const args = { id, name, ingredients, dinnerId, listId };
 			const overrides = [
 				mealsQuery().withOverride((meals) => {
 					const lastHad = meals.find((m) => m.id === id)?.lastHad ?? null;
@@ -190,10 +243,13 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 						(a, b) => a.name.localeCompare(b.name)
 					);
 				}),
-				planQuery().withOverride((plan) =>
-					plan.map((e) =>
-						e.mealId === id || e.id === entryId ? { ...e, mealId: id, title: name } : e
-					)
+				plansQuery().withOverride((plans) =>
+					plans.map((p) => ({
+						...p,
+						dinners: p.dinners.map((d) =>
+							d.mealId === id || d.id === dinnerId ? { ...d, mealId: id, title: name } : d
+						)
+					}))
 				)
 			];
 			return dispatch(
@@ -209,8 +265,11 @@ export function createMealsStore(listId: string, getFrom: () => string) {
 			const args = { id, listId };
 			const overrides = [
 				mealsQuery().withOverride((meals) => meals.filter((m) => m.id !== id)),
-				planQuery().withOverride((plan) =>
-					plan.map((e) => (e.mealId === id ? { ...e, mealId: null } : e))
+				plansQuery().withOverride((plans) =>
+					plans.map((p) => ({
+						...p,
+						dinners: p.dinners.map((d) => (d.mealId === id ? { ...d, mealId: null } : d))
+					}))
 				)
 			];
 			return dispatch(
