@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
 	import UserAvatar from '$lib/components/UserAvatar.svelte';
+	import { remembersOrder } from '$lib/item-order';
 	import { INTERVAL_LABELS, RECURRENCE_INTERVALS, type RecurrenceInterval } from '$lib/recurrence';
 	import { sortable } from '$lib/sortable';
 	import { tick } from 'svelte';
@@ -17,6 +18,7 @@
 		toggleItem
 	} from './data.remote';
 	import { createListStore } from './list-store.svelte';
+	import SortItems from './SortItems.svelte';
 
 	const toastService = getToastService();
 
@@ -36,7 +38,6 @@
 	let selectedRecurrence = $state<RecurrenceInterval | ''>('');
 	let showMeta = $state(false);
 	let textInputEl = $state<HTMLInputElement | undefined>();
-	let scrollAreaEl = $state<HTMLElement | undefined>();
 	let listEl = $state<HTMLUListElement | undefined>();
 	let addFormEl = $state<HTMLFormElement | undefined>();
 	let inputText = $state('');
@@ -65,6 +66,9 @@
 	let listNameInputEl = $state<HTMLInputElement | undefined>();
 	let reorderFormEl = $state<HTMLFormElement>();
 	let reorderIds = $state('');
+	let sorting = $state(false);
+	// Briefly highlighted, since a remembered item can land mid-list.
+	let justAddedId = $state<string | null>(null);
 
 	function handleItemsReorder(ids: string[]) {
 		reorderIds = ids.join(',');
@@ -164,7 +168,34 @@
 					>{/if}
 			</h1>
 		{/if}
-		{#if list.role === 'owner'}
+		{#if sorting}
+			<button type="button" class="done-btn" onclick={() => (sorting = false)}>Done</button>
+		{:else if canEdit && store.incomplete.length > 1}
+			<button
+				type="button"
+				class="sort-btn"
+				aria-label="Sort items"
+				onclick={() => {
+					editingId = null;
+					sorting = true;
+				}}
+			>
+				<svg
+					xmlns="http://www.w3.org/2000/svg"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<polyline points="4 8 8 4 12 8" /><line x1="8" y1="4" x2="8" y2="20" />
+					<polyline points="12 16 16 20 20 16" /><line x1="16" y1="4" x2="16" y2="20" />
+				</svg>
+			</button>
+		{/if}
+		{#if list.role === 'owner' && !sorting}
 			<a href={resolve(`/lists/${list.id}/share`)} class="share-link" aria-label="Manage sharing">
 				<svg
 					xmlns="http://www.w3.org/2000/svg"
@@ -188,7 +219,17 @@
 		{/if}
 	</div>
 
-	<div class="scroll-area" bind:this={scrollAreaEl}>
+	{#if sorting}
+		<SortItems
+			items={store.incomplete}
+			hint={remembersOrder(list.type)
+				? 'Hold and drag items into order. Next time you add them, they’ll go in the same place.'
+				: 'Hold and drag items into order.'}
+			onReorder={handleItemsReorder}
+		/>
+	{/if}
+
+	<div class="scroll-area" hidden={sorting}>
 		<ul
 			class="item-list"
 			bind:this={listEl}
@@ -199,7 +240,11 @@
 				{@const remove = removeItem.for(item.id)}
 				{@const status = item.dueDate ? dueDateStatus(item.dueDate) : null}
 				{@const assignee = userById(item.assignedToId ?? null)}
-				<li data-id={item.id} class:overdue={status === 'overdue'}>
+				<li
+					data-id={item.id}
+					class:overdue={status === 'overdue'}
+					class:just-added={justAddedId === item.id}
+				>
 					{#if canEdit}
 						<span class="drag-handle" aria-hidden="true">
 							<svg
@@ -477,6 +522,8 @@
 					recurrenceInterval: ((fd.get('recurrence_interval') as string | null) ||
 						null) as RecurrenceInterval | null
 				})(ctx);
+				const addedId = newItemId;
+				justAddedId = addedId;
 				newItemId = crypto.randomUUID();
 				ctx.form.reset();
 				inputText = '';
@@ -485,11 +532,14 @@
 				showMeta = false;
 				await tick();
 				requestAnimationFrame(() =>
-					scrollAreaEl?.scrollTo({ top: scrollAreaEl.scrollHeight, behavior: 'smooth' })
+					listEl
+						?.querySelector(`[data-id="${addedId}"]`)
+						?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 				);
 				textInputEl?.focus();
 			})}
 			class="add-form"
+			hidden={sorting}
 		>
 			<input {...addItem.fields.list_id.as('hidden', list.id)} />
 			<input type="hidden" name="id" value={newItemId} />
@@ -660,7 +710,8 @@
 		}
 	}
 
-	.share-link {
+	.share-link,
+	.sort-btn {
 		flex: none;
 		display: flex;
 		align-items: center;
@@ -676,6 +727,26 @@
 		&:hover {
 			color: var(--color-text);
 		}
+	}
+
+	.sort-btn {
+		background: none;
+		border: none;
+		padding: var(--space-2);
+		cursor: pointer;
+	}
+
+	.done-btn {
+		flex: none;
+		background: var(--color-primary);
+		border: none;
+		border-radius: var(--radius-full);
+		padding: var(--space-2) var(--space-4);
+		font-size: var(--font-size-sm);
+		font-family: var(--font-body);
+		font-weight: var(--font-weight-semibold);
+		color: var(--color-primary-text);
+		cursor: pointer;
 	}
 
 	.back-link {
@@ -861,6 +932,21 @@
 		padding-bottom: var(--space-4);
 		display: flex;
 		flex-direction: column;
+	}
+
+	.scroll-area[hidden],
+	.add-form[hidden] {
+		display: none;
+	}
+
+	.just-added {
+		animation: just-added var(--duration-highlight) var(--ease-out);
+	}
+
+	@keyframes just-added {
+		from {
+			background: var(--color-info-bg);
+		}
 	}
 
 	.item-list {
@@ -1148,9 +1234,13 @@
 	}
 
 	@media (pointer: coarse) {
-		.drag-handle,
 		.delete {
 			opacity: 1;
+		}
+
+		/* Too fiddly for a finger — touch reorders through sort mode instead. */
+		.drag-handle {
+			display: none;
 		}
 	}
 

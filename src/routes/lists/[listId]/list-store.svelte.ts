@@ -1,8 +1,9 @@
 import type { RemoteQueryUpdate } from '@sveltejs/kit';
 import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
+import { rememberedIndex } from '$lib/item-order';
 import { encodeForm, offlineQueue } from '$lib/offline-queue.svelte';
 import { isEffectivelyComplete, type RecurrenceInterval } from '$lib/recurrence';
-import { getItems } from './data.remote';
+import { getItemOrder, getItems } from './data.remote';
 
 export type ListItem = {
 	id: string;
@@ -44,16 +45,22 @@ export function createListStore(listId: string) {
 	const offlineReleases = new Set<() => void>();
 
 	$effect(() =>
-		offlineQueue.onDrained(() => {
-			void getItems().refresh();
-			for (const release of offlineReleases) release();
+		offlineQueue.onDrained(async () => {
+			const releases = [...offlineReleases];
 			offlineReleases.clear();
+			// Wait for real state to land first. Releasing early makes offline-added
+			// items vanish and reappear, which can leave the list rendered out of order.
+			await Promise.allSettled([getItems().refresh(), getItemOrder().refresh()]);
+			for (const release of releases) release();
 		})
 	);
 
 	// Single source of truth: the remote query's cached value. Overrides applied
 	// via withOverride flow through here automatically.
 	const allItems = $derived<ListItem[]>(getItems().current ?? []);
+	const itemOrder = $derived(getItemOrder().current);
+	// Only read from event handlers, so subscribe here to have it loaded by then.
+	$effect(() => void itemOrder);
 	const incomplete = $derived(allItems.filter((t) => !isEffectivelyComplete(t)));
 	const complete = $derived(allItems.filter((t) => isEffectivelyComplete(t)));
 	const oneDayAgoMs = $derived(Date.now() - 24 * 60 * 60 * 1000);
@@ -63,6 +70,20 @@ export function createListStore(listId: string) {
 	const archivedCompleted = $derived(
 		complete.filter((t) => !t.completedAt || t.completedAt.getTime() <= oneDayAgoMs)
 	);
+
+	// Optimistic mirror of the server's moveItemToRememberedSpot. Returns null when
+	// the list doesn't remember this item, leaving placement to the caller.
+	function placeInRememberedSpot(items: ListItem[], item: ListItem): ListItem[] | null {
+		const others = items.filter((i) => i.id !== item.id);
+		const active = others.filter((i) => !isEffectivelyComplete(i));
+		const index = rememberedIndex(
+			active.map((i) => i.text),
+			item.text,
+			itemOrder
+		);
+		if (index === null) return null;
+		return [...active.toSpliced(index, 0, item), ...others.filter(isEffectivelyComplete)];
+	}
 
 	// Submits the form online (tying the override to the submission) or, if
 	// offline, keeps the override alive and enqueues the raw form for replay.
@@ -95,11 +116,14 @@ export function createListStore(listId: string) {
 
 		toggleHandler(itemId: string, completed: boolean) {
 			return (ctx: EnhanceArgs) => {
-				const override = getItems().withOverride((items) =>
-					items.map((i) =>
+				const override = getItems().withOverride((items) => {
+					const next = items.map((i) =>
 						i.id === itemId ? { ...i, completed, completedAt: completed ? new Date() : null } : i
-					)
-				);
+					);
+					const item = next.find((i) => i.id === itemId);
+					if (completed || !item) return next;
+					return placeInRememberedSpot(next, item) ?? next;
+				});
 				dispatch(ctx, override, 'Failed to update item');
 			};
 		},
@@ -137,10 +161,13 @@ export function createListStore(listId: string) {
 				};
 				// Upsert-by-id so drain-then-refresh can't briefly duplicate the item
 				// if the server ends up with the same id the form sent.
-				const override = getItems().withOverride((items) => [
-					...items.filter((i) => i.id !== optimistic.id),
-					optimistic
-				]);
+				const override = getItems().withOverride(
+					(items) =>
+						placeInRememberedSpot(items, optimistic) ?? [
+							...items.filter((i) => i.id !== optimistic.id),
+							optimistic
+						]
+				);
 				dispatch(ctx, override, 'Failed to add item');
 			};
 		},

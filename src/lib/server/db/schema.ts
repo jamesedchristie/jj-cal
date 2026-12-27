@@ -114,7 +114,9 @@ export const listsTable = sqliteTable('list', {
 	type: text('type', { enum: LIST_TYPES }).notNull().default('todo'),
 	createdById: text('created_by_id').notNull().references(() => usersTable.id),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
-	sortOrder: integer('sort_order').notNull().default(0)
+	sortOrder: integer('sort_order').notNull().default(0),
+	// jj-cal-k3sr: item names in their remembered order — see $lib/item-order
+	itemOrder: text('item_order', { mode: 'json' }).$type<string[]>()
 });
 
 export const RECURRENCE_INTERVALS = ['daily', 'weekly', 'fortnightly', 'monthly'] as const;

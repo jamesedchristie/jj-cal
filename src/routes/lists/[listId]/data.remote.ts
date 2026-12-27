@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { form, getRequestEvent, query } from '$app/server';
+import { remembersOrder } from '$lib/item-order';
 import {
 	createListItem,
 	deleteListItem,
@@ -7,6 +8,8 @@ import {
 	getListItems,
 	getListWithAccess,
 	getUsersBasic,
+	moveItemToRememberedSpot,
+	rememberItemOrder,
 	reorderListItems,
 	setListItemCompleted,
 	updateListItemText,
@@ -37,6 +40,16 @@ export const getItems = query(async () => {
 	return getListItems(locals.db, params.listId!);
 });
 
+// Separate from getList because it's refreshed on every reorder. The page awaits
+// getList, and refreshing that alongside getItems renders the two out of step.
+export const getItemOrder = query(async () => {
+	const { locals, params } = getRequestEvent();
+	if (!locals.user) throw 'Not authenticated';
+	const list = await getListWithAccess(locals.db, params.listId!, locals.user.id);
+	if (!list) error(404, 'List not found');
+	return remembersOrder(list.type) ? list.itemOrder : null;
+});
+
 export const getUsers = query(async () => {
 	const { locals } = getRequestEvent();
 	return getUsersBasic(locals.db);
@@ -61,7 +74,7 @@ export const addItem = form(
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
 		await requireEditor(locals.db, list_id, locals.user.id);
-		await createListItem(locals.db, {
+		const item = await createListItem(locals.db, {
 			id: id ?? undefined,
 			listId: list_id,
 			text: text.trim(),
@@ -71,6 +84,7 @@ export const addItem = form(
 			assignedToId: assigned_to_id,
 			recurrenceInterval: recurrence_interval
 		});
+		await moveItemToRememberedSpot(locals.db, list_id, item.id);
 		void getItems().refresh();
 	}
 );
@@ -112,6 +126,7 @@ export const toggleItem = form(
 		if (!locals.user) throw 'Not authenticated';
 		await requireEditor(locals.db, list_id, locals.user.id);
 		await setListItemCompleted(locals.db, id, completed);
+		if (!completed) await moveItemToRememberedSpot(locals.db, list_id, id);
 		void getItems().refresh();
 	}
 );
@@ -139,7 +154,10 @@ export const reorderItems = form(
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
 		await requireEditor(locals.db, list_id, locals.user.id);
-		await reorderListItems(locals.db, ids.split(','));
+		const orderedIds = ids.split(',');
+		await reorderListItems(locals.db, orderedIds);
+		await rememberItemOrder(locals.db, list_id, orderedIds);
 		void getItems().refresh();
+		void getItemOrder().refresh();
 	}
 );

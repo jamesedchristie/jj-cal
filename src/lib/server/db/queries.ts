@@ -1,4 +1,6 @@
-import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, or } from 'drizzle-orm';
+import { learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
+import { isEffectivelyComplete } from '$lib/recurrence';
+import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { type DrizzleClient } from '.';
 import {
 	budgetItemsTable,
@@ -462,10 +464,54 @@ export async function updateListName(db: DrizzleClient, id: string, name: string
 }
 
 export async function reorderListItems(db: DrizzleClient, orderedIds: string[]) {
-	await Promise.all(
-		orderedIds.map((id, i) =>
-			db.update(listItemsTable).set({ sortOrder: i }).where(eq(listItemsTable.id, id))
-		)
+	// One statement rather than one per item: this also runs on every add, and D1
+	// caps both queries per request and bound parameters per query.
+	const ids = JSON.stringify(orderedIds);
+	await db.run(sql`
+		UPDATE list_item
+		SET sort_order = (SELECT key FROM json_each(${ids}) WHERE value = list_item.id)
+		WHERE id IN (SELECT value FROM json_each(${ids}))
+	`);
+}
+
+/** jj-cal-k3sr: learn from a manual reorder so re-added items land in the same spot. */
+export async function rememberItemOrder(db: DrizzleClient, listId: string, orderedIds: string[]) {
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	if (!list || !remembersOrder(list.type)) return;
+
+	const textById = new Map(items.map((i) => [i.id, i.text]));
+	const texts = orderedIds.flatMap((id) => textById.get(id) ?? []);
+	await db
+		.update(listsTable)
+		.set({ itemOrder: learnOrder(list.itemOrder, texts) })
+		.where(eq(listsTable.id, listId));
+}
+
+/**
+ * jj-cal-k3sr: move a newly added (or un-ticked) item to its remembered spot.
+ * Does nothing if the list has no memory of it.
+ */
+export async function moveItemToRememberedSpot(db: DrizzleClient, listId: string, itemId: string) {
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	const item = items.find((i) => i.id === itemId);
+	if (!list || !item || !remembersOrder(list.type)) return;
+
+	const others = items.filter((i) => i.id !== itemId && !isEffectivelyComplete(i));
+	const index = rememberedIndex(
+		others.map((i) => i.text),
+		item.text,
+		list.itemOrder
+	);
+	if (index === null) return;
+	await reorderListItems(
+		db,
+		others.toSpliced(index, 0, item).map((i) => i.id)
 	);
 }
 
