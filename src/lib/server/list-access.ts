@@ -8,6 +8,10 @@ import { error } from '@sveltejs/kit';
 import type { DrizzleClient } from './db';
 import { getListAccess, getListIdForItem } from './db/queries';
 
+export async function requireListAccess(db: DrizzleClient, listId: string, userId: string) {
+	if (!(await getListAccess(db, listId, userId))) error(403, 'Access denied');
+}
+
 export async function requireListEditor(db: DrizzleClient, listId: string, userId: string) {
 	const access = await getListAccess(db, listId, userId);
 	if (!access) error(403, 'Access denied');

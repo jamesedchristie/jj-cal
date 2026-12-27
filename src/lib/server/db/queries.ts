@@ -1,6 +1,6 @@
-import { learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
+import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
 import { isEffectivelyComplete } from '$lib/recurrence';
-import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm';
 import { type DrizzleClient } from '.';
 import {
 	budgetItemsTable,
@@ -11,6 +11,8 @@ import {
 	invitesTable,
 	listItemsTable,
 	listsTable,
+	mealPlanEntriesTable,
+	mealsTable,
 	type BudgetFrequency,
 	type BudgetItemType,
 	type EventRecurrenceRule,
@@ -541,6 +543,83 @@ export async function moveItemToRememberedSpot(db: DrizzleClient, listId: string
 	);
 }
 
+/**
+ * jj-cal-gr8i: put a batch of named items on a list, each in its remembered
+ * spot. Names already showing on the list are skipped, and a completed item with
+ * the same name is un-ticked rather than duplicated. Returns how many were added.
+ */
+export async function addNamesToList(
+	db: DrizzleClient,
+	input: { listId: string; names: string[]; userId: string }
+): Promise<number> {
+	const { listId, names, userId } = input;
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	if (!list) return 0;
+	const order = remembersOrder(list.type) ? list.itemOrder : null;
+
+	const showing: { id: string; text: string }[] = items.filter((i) => !isEffectivelyComplete(i));
+	const taken = new Set(showing.map((i) => itemKey(i.text)));
+	const completed = new Map(
+		items
+			.filter(isEffectivelyComplete)
+			.sort((a, b) => (a.completedAt?.getTime() ?? 0) - (b.completedAt?.getTime() ?? 0))
+			.map((i) => [itemKey(i.text), i])
+	);
+
+	const reviveIds: string[] = [];
+	const created: { id: string; text: string }[] = [];
+	for (const name of names) {
+		const text = name.trim();
+		const key = itemKey(text);
+		if (!key || taken.has(key)) continue;
+		taken.add(key);
+
+		let item: { id: string; text: string } | undefined = completed.get(key);
+		if (item) {
+			reviveIds.push(item.id);
+		} else {
+			item = { id: crypto.randomUUID(), text };
+			created.push(item);
+		}
+		const index = rememberedIndex(
+			showing.map((i) => i.text),
+			text,
+			order
+		);
+		showing.splice(index ?? showing.length, 0, item);
+	}
+	if (reviveIds.length + created.length === 0) return 0;
+
+	// D1 allows 100 bound parameters per statement, so insert in small batches.
+	const now = new Date();
+	for (let i = 0; i < created.length; i += 8) {
+		await db.insert(listItemsTable).values(
+			created.slice(i, i + 8).map((item) => ({
+				...item,
+				listId,
+				createdById: userId,
+				createdAt: now
+			}))
+		);
+	}
+	if (reviveIds.length > 0) {
+		await db.run(sql`
+			UPDATE list_item SET completed = 0, completed_at = NULL
+			WHERE list_id = ${listId}
+				AND id IN (SELECT value FROM json_each(${JSON.stringify(reviveIds)}))
+		`);
+	}
+	await reorderListItems(
+		db,
+		[listId],
+		showing.map((i) => i.id)
+	);
+	return reviveIds.length + created.length;
+}
+
 export async function reorderLists(db: DrizzleClient, orderedIds: string[]) {
 	await Promise.all(
 		orderedIds.map((id, i) =>
@@ -821,4 +900,125 @@ export async function createExpense(
 
 export async function deleteExpense(db: DrizzleClient, id: string) {
 	await db.delete(expensesTable).where(eq(expensesTable.id, id));
+}
+
+// ---------------------------------------------------------------------------
+// jj-cal-gr8i: meal planning
+// ---------------------------------------------------------------------------
+
+/** Saved meals with the date each was last planned for, up to and including `today`. */
+export async function getMealsForList(db: DrizzleClient, listId: string, today: string) {
+	const [meals, history] = await Promise.all([
+		db.select().from(mealsTable).where(eq(mealsTable.listId, listId)).orderBy(asc(mealsTable.name)),
+		db
+			.select({ mealId: mealPlanEntriesTable.mealId, date: max(mealPlanEntriesTable.date) })
+			.from(mealPlanEntriesTable)
+			.where(and(eq(mealPlanEntriesTable.listId, listId), lte(mealPlanEntriesTable.date, today)))
+			.groupBy(mealPlanEntriesTable.mealId)
+	]);
+	const lastHad = new Map(history.map((h) => [h.mealId, h.date]));
+	return meals.map(({ id, name, ingredients }) => ({
+		id,
+		name,
+		ingredients,
+		lastHad: lastHad.get(id) ?? null
+	}));
+}
+
+/** Plan entries with from <= date < until. */
+export async function getMealPlan(db: DrizzleClient, listId: string, from: string, until: string) {
+	return db
+		.select({
+			id: mealPlanEntriesTable.id,
+			date: mealPlanEntriesTable.date,
+			mealId: mealPlanEntriesTable.mealId,
+			title: mealPlanEntriesTable.title
+		})
+		.from(mealPlanEntriesTable)
+		.where(
+			and(
+				eq(mealPlanEntriesTable.listId, listId),
+				gte(mealPlanEntriesTable.date, from),
+				lt(mealPlanEntriesTable.date, until)
+			)
+		)
+		.orderBy(asc(mealPlanEntriesTable.date), asc(mealPlanEntriesTable.createdAt));
+}
+
+export async function createMealPlanEntry(
+	db: DrizzleClient,
+	input: {
+		id: string;
+		listId: string;
+		date: string;
+		mealId: string | null;
+		title: string;
+		createdById: string;
+	}
+) {
+	// Only link meals from this list. If it was deleted meanwhile, keep the title.
+	const [meal] = input.mealId
+		? await db
+				.select({ id: mealsTable.id })
+				.from(mealsTable)
+				.where(and(eq(mealsTable.id, input.mealId), eq(mealsTable.listId, input.listId)))
+				.limit(1)
+		: [];
+	await db
+		.insert(mealPlanEntriesTable)
+		.values({ ...input, mealId: meal?.id ?? null, createdAt: new Date() })
+		.onConflictDoNothing();
+}
+
+export async function deleteMealPlanEntry(db: DrizzleClient, listId: string, id: string) {
+	await db
+		.delete(mealPlanEntriesTable)
+		.where(and(eq(mealPlanEntriesTable.id, id), eq(mealPlanEntriesTable.listId, listId)));
+}
+
+/** Create or update a meal, optionally linking the plan entry it was created from. */
+export async function saveMeal(
+	db: DrizzleClient,
+	input: {
+		id: string;
+		listId: string;
+		name: string;
+		ingredients: string[];
+		createdById: string;
+		entryId: string | null;
+	}
+) {
+	const { entryId, ...meal } = input;
+	const saved = await db
+		.insert(mealsTable)
+		.values({ ...meal, createdAt: new Date() })
+		.onConflictDoUpdate({
+			target: mealsTable.id,
+			set: { name: meal.name, ingredients: meal.ingredients },
+			setWhere: eq(mealsTable.listId, meal.listId)
+		})
+		.returning({ id: mealsTable.id });
+	if (saved.length === 0) return;
+
+	await db
+		.update(mealPlanEntriesTable)
+		.set({ mealId: meal.id, title: meal.name })
+		.where(
+			and(
+				eq(mealPlanEntriesTable.listId, meal.listId),
+				or(
+					eq(mealPlanEntriesTable.mealId, meal.id),
+					entryId ? eq(mealPlanEntriesTable.id, entryId) : undefined
+				)
+			)
+		);
+}
+
+/** Past and future plan entries keep their title; only the link is dropped. */
+export async function deleteMeal(db: DrizzleClient, listId: string, id: string) {
+	await db
+		.update(mealPlanEntriesTable)
+		.set({ mealId: null })
+		.where(and(eq(mealPlanEntriesTable.mealId, id), eq(mealPlanEntriesTable.listId, listId)));
+	await db.delete(mealsTable).where(and(eq(mealsTable.id, id), eq(mealsTable.listId, listId)));
 }

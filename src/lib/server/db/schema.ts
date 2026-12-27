@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 // ---------------------------------------------------------------------------
 // Auth tables — managed by better-auth. Field names match better-auth's
@@ -139,6 +139,44 @@ export const listItemsTable = sqliteTable('list_item', {
 	// older than the interval. No new rows created; one row per recurring task.
 	recurrenceInterval: text('recurrence_interval', { enum: RECURRENCE_INTERVALS })
 });
+
+// jj-cal-gr8i: meal planning. Meals and plan entries belong to a shopping list and
+// share its permissions.
+
+export const mealsTable = sqliteTable(
+	'meal',
+	{
+		id: text('id').primaryKey(),
+		listId: text('list_id')
+			.notNull()
+			.references(() => listsTable.id, { onDelete: 'cascade' }),
+		name: text('name').notNull(),
+		// Item names, matched to the list's items with itemKey() from $lib/item-order
+		ingredients: text('ingredients', { mode: 'json' }).$type<string[]>().notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_list_idx').on(t.listId)]
+);
+
+export const mealPlanEntriesTable = sqliteTable(
+	'meal_plan_entry',
+	{
+		id: text('id').primaryKey(),
+		listId: text('list_id')
+			.notNull()
+			.references(() => listsTable.id, { onDelete: 'cascade' }),
+		// ISO date string YYYY-MM-DD — date only, no time component
+		date: text('date').notNull(),
+		// null means free text ("Leftovers"), or a meal that has since been deleted
+		mealId: text('meal_id').references(() => mealsTable.id, { onDelete: 'set null' }),
+		// Always what to display. Kept in step with the meal's name while it exists.
+		title: text('title').notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_plan_entry_list_date_idx').on(t.listId, t.date)]
+);
 
 // Budgeting feature
 

@@ -1,37 +1,27 @@
 ---
 # jj-cal-gr8i
 title: Meal Planning
-status: todo
+status: in-progress
 type: epic
 created_at: 2026-04-12T06:19:50Z
-updated_at: 2026-12-27T07:16:23Z
+updated_at: 2026-12-27T19:15:58Z
 parent: jj-cal-wpfq
 ---
 
 Weekly dinner planner, link meals to shopping lists, saved meal ideas.
 
-## Proposed design (draft, not agreed)
+## Summary of Changes
 
-**Idea:** a meal is a named group of grocery items. Plan the week's dinners, then turn the plan into the grocery list.
+First version, for trying out. Open it from "Dinners" on a shopping list.
 
-### Data
+- **Belongs to a shopping list**, so whoever shares the list shares the plan. This replaced the draft idea of sharing meals separately.
+- **Week view:** seven days, any number of dinners a day, as a saved meal or free text ("Leftovers"). Step back through earlier weeks for history.
+- **Saved meals:** a name and ingredients, with when it was last planned. The picker lists the longest-ago ones first.
+- **Add ingredients to the list:** covers today onwards in the week being viewed. Skips what's on the list, un-ticks a completed item rather than duplicating it, and uses the remembered order (jj-cal-k3sr). Items ticked off in the last 5 days start unticked.
+- Plan entries keep their own title, so deleting a meal doesn't change past weeks.
+- Works offline through the command queue. Migration 0019.
 
-- `meal`: name, owner. Shared through `resource_share` like lists.
-- `meal_item`: meal, text. Plain text, same as list items.
-- `meal_plan_entry`: date, and either a meal or free text ("Leftovers", "Out").
+## Not done yet
 
-### Flow
-
-1. Week view with seven dinner slots. Tap one to pick a saved meal or type a new one.
-2. "Add to groceries" shows every ingredient for the week, ticked. Untick what's already in the cupboard, then confirm.
-3. Items go onto the chosen shopping list, skipping any already on it (compare with `itemKey`), and land in supermarket order via the remembered order (jj-cal-k3sr).
-
-### Suggested first slice
-
-Saved meals plus "add this meal to the list" from the shopping list page. Useful by itself, and tests the idea before building the week view.
-
-### Open questions
-
-- Quantities: ignore, or combine "2 onions" + "1 onion"? Suggest ignoring at first.
-- Where does it live? The bottom nav already has four tabs.
-- If the plan changes after the list is made, should the list update? Suggest not: adding is a one-off action.
+- Quantities: ingredients are plain text and matched by name, so "Onions" and "2 onions" are different items.
+- Changing the plan doesn't update the list. Adding is a one-off action.

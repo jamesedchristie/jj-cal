@@ -168,6 +168,9 @@
 					>{/if}
 			</h1>
 		{/if}
+		{#if list.type === 'shopping' && !sorting}
+			<a href={resolve(`/lists/${list.id}/meals`)} class="meals-link">Dinners</a>
+		{/if}
 		{#if sorting}
 			<button type="button" class="done-btn" onclick={() => (sorting = false)}>Done</button>
 		{:else if canEdit && store.incomplete.length > 1}
@@ -734,6 +737,17 @@
 		border: none;
 		padding: var(--space-2);
 		cursor: pointer;
+	}
+
+	.meals-link {
+		flex: none;
+		padding: var(--space-2) var(--space-3);
+		font-size: var(--font-size-sm);
+		font-family: var(--font-body);
+		color: var(--color-text);
+		text-decoration: none;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-full);
 	}
 
 	.done-btn {
