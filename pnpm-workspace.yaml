@@ -11,3 +11,8 @@ allowBuilds:
   workerd: false
 onlyBuiltDependencies:
   - esbuild
+
+# Skip versions published in the last day, in case one was hijacked. pnpm 11 and later
+# refuse to install them anyway, so without this an older pnpm can write a lockfile
+# that newer ones reject.
+minimumReleaseAge: 1440

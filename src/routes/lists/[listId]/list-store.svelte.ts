@@ -1,8 +1,7 @@
-import type { RemoteQueryUpdate } from '@sveltejs/kit';
-import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
-import { rememberedIndex } from '$lib/item-order';
-import { encodeForm, offlineQueue } from '$lib/offline-queue.svelte';
-import { isEffectivelyComplete, type RecurrenceInterval } from '$lib/recurrence';
+import { getToastService, ToastMessage } from '#lib/components/toast/toastService.svelte.ts';
+import { rememberedIndex } from '#lib/item-order.ts';
+import { encodeForm, offlineQueue, type FormSubmission } from '#lib/offline-queue.svelte.ts';
+import { isEffectivelyComplete, type RecurrenceInterval } from '#lib/recurrence.ts';
 import { getItemOrder, getItems } from './data.remote';
 
 export type ListItem = {
@@ -19,14 +18,6 @@ export type ListItem = {
 	recurrenceInterval: RecurrenceInterval | null;
 };
 
-// Shape of the object SvelteKit's form.enhance passes to our callback. `submit`
-// returns a Promise that also exposes a chainable `.updates()` — that's how we
-// tie the query override's lifecycle to the submission.
-type EnhanceSubmit = () => Promise<boolean> & {
-	updates: (...updates: RemoteQueryUpdate[]) => Promise<boolean>;
-};
-type EnhanceArgs = { form: HTMLFormElement; submit: EnhanceSubmit };
-
 type AddInput = {
 	id: string;
 	text: string;
@@ -36,6 +27,11 @@ type AddInput = {
 };
 
 export function createListStore(listId: string) {
+	// Held for as long as the store lives: SvelteKit drops a query once nothing
+	// references it, and reading `getX().current` in a $derived isn't a reference.
+	const itemsQuery = getItems(listId);
+	const orderQuery = getItemOrder(listId);
+
 	const toast = getToastService();
 	function showError(msg: string) {
 		toast().show(new ToastMessage(msg, { type: 'error' }));
@@ -50,15 +46,15 @@ export function createListStore(listId: string) {
 			offlineReleases.clear();
 			// Wait for real state to land first. Releasing early makes offline-added
 			// items vanish and reappear, which can leave the list rendered out of order.
-			await Promise.allSettled([getItems().refresh(), getItemOrder().refresh()]);
+			await Promise.allSettled([itemsQuery.refresh(), orderQuery.refresh()]);
 			for (const release of releases) release();
 		})
 	);
 
 	// Single source of truth: the remote query's cached value. Overrides applied
 	// via withOverride flow through here automatically.
-	const allItems = $derived<ListItem[]>(getItems().current ?? []);
-	const itemOrder = $derived(getItemOrder().current);
+	const allItems = $derived<ListItem[]>(itemsQuery.current ?? []);
+	const itemOrder = $derived(orderQuery.current);
 	// Only read from event handlers, so subscribe here to have it loaded by then.
 	$effect(() => void itemOrder);
 	const incomplete = $derived(allItems.filter((t) => !isEffectivelyComplete(t)));
@@ -87,9 +83,9 @@ export function createListStore(listId: string) {
 
 	// Submits the form online (tying the override to the submission) or, if
 	// offline, keeps the override alive and enqueues the raw form for replay.
-	function dispatch({ form, submit }: EnhanceArgs, override: () => void, errorMsg: string) {
+	function dispatch({ element, submit }: FormSubmission, override: () => void, errorMsg: string) {
 		if (!offlineQueue.online) {
-			offlineQueue.enqueue(form.action, encodeForm(form));
+			offlineQueue.enqueue(element.action, encodeForm(element));
 			offlineReleases.add(override);
 			return;
 		}
@@ -115,8 +111,8 @@ export function createListStore(listId: string) {
 		},
 
 		toggleHandler(itemId: string, completed: boolean) {
-			return (ctx: EnhanceArgs) => {
-				const override = getItems().withOverride((items) => {
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) => {
 					const next = items.map((i) =>
 						i.id === itemId ? { ...i, completed, completedAt: completed ? new Date() : null } : i
 					);
@@ -129,15 +125,15 @@ export function createListStore(listId: string) {
 		},
 
 		removeHandler(itemId: string) {
-			return (ctx: EnhanceArgs) => {
-				const override = getItems().withOverride((items) => items.filter((i) => i.id !== itemId));
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) => items.filter((i) => i.id !== itemId));
 				dispatch(ctx, override, 'Failed to delete item');
 			};
 		},
 
 		editHandler(itemId: string, newText: string) {
-			return (ctx: EnhanceArgs) => {
-				const override = getItems().withOverride((items) =>
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) =>
 					items.map((i) => (i.id === itemId ? { ...i, text: newText } : i))
 				);
 				dispatch(ctx, override, 'Failed to save');
@@ -145,7 +141,7 @@ export function createListStore(listId: string) {
 		},
 
 		addHandler(input: AddInput) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const optimistic: ListItem = {
 					id: input.id,
 					listId,
@@ -161,7 +157,7 @@ export function createListStore(listId: string) {
 				};
 				// Upsert-by-id so drain-then-refresh can't briefly duplicate the item
 				// if the server ends up with the same id the form sent.
-				const override = getItems().withOverride(
+				const override = itemsQuery.withOverride(
 					(items) =>
 						placeInRememberedSpot(items, optimistic) ?? [
 							...items.filter((i) => i.id !== optimistic.id),
@@ -172,11 +168,11 @@ export function createListStore(listId: string) {
 			};
 		},
 
-		reorderHandler() {
-			return (ctx: EnhanceArgs & { data: { ids: string } }) => {
-				const ids = ctx.data.ids.split(',');
+		reorderHandler(orderedIds: string) {
+			return (ctx: FormSubmission) => {
+				const ids = orderedIds.split(',');
 				const rank = new Map(ids.map((id, idx) => [id, idx]));
-				const override = getItems().withOverride((items) => {
+				const override = itemsQuery.withOverride((items) => {
 					const reordered = [...items].sort((a, b) => {
 						const ra = rank.get(a.id);
 						const rb = rank.get(b.id);

@@ -10,7 +10,7 @@ Started as a shared calendar (jj-cal) and evolving into a full family hub.
 
 | Layer           | Technology                                                                               |
 | --------------- | ---------------------------------------------------------------------------------------- |
-| Framework       | SvelteKit 5 (Svelte 5 runes)                                                             |
+| Framework       | SvelteKit 3 (Svelte 5 runes); config lives in `vite.config.ts`                           |
 | Runtime         | Cloudflare Workers                                                                       |
 | Database        | Turso (libSQL) via Drizzle ORM                                                           |
 | Dates           | Temporal API                                                                             |
@@ -22,6 +22,7 @@ Started as a shared calendar (jj-cal) and evolving into a full family hub.
 
 - **Timezone**: All dates stored as UTC, displayed in Sydney time (Australia/Sydney)
 - **RPC pattern**: Client/server communication uses a query/command RPC pattern (not REST endpoints)
+- **Imports**: Use `#lib/...` with the file extension (`#lib/week.ts`), not `$lib`. Server env vars are declared in `src/env.ts` and imported from `$app/env/private`; Cloudflare bindings come from `import { env } from 'cloudflare:workers'`
 - **Svelte 5 runes**: Use `$state`, `$derived`, `$effect` — no legacy Svelte 4 store patterns
 - **Mobile-first**: All new UI should be designed mobile-first, then enhanced for desktop
 - **PWA**: Keep service worker and manifest up to date when adding new routes/assets
@@ -76,12 +77,19 @@ Some existing components (e.g. `BottomNav.svelte`, `FAB.svelte`) still contain r
 
 ## Data, optimistic UI, and offline
 
-The app uses SvelteKit 5 experimental **remote functions** (`query`, `form`, `command` from `$app/server`). Follow these rules when wiring a route to data. The pattern is demonstrated end-to-end in `src/routes/lists/[listId]/`.
+The app uses SvelteKit's experimental **remote functions** (`query`, `form`, `command` from `$app/server`). Follow these rules when wiring a route to data. The pattern is demonstrated end-to-end in `src/routes/lists/[listId]/`.
 
 ### Remote queries are the source of truth
 
-- Read data from the query's cache (`getItems().current`), not from a parallel `$state` array. Shadowing the query defeats `.withOverride` and makes every mutation a manual bookkeeping job.
+- Read data from the query's cache (`itemsQuery.current`), not from a parallel `$state` array. Shadowing the query defeats `.withOverride` and makes every mutation a manual bookkeeping job.
+- **Hold on to the query object** for as long as you read it: `const itemsQuery = getItems(listId)`, then `itemsQuery.current`. SvelteKit drops a query once nothing references it, so `$derived(getItems(listId).current)` works until the browser garbage-collects, then silently stops updating. `await getItems(listId)` is fine.
+- Queries can't read `params` or `url` from `getRequestEvent()`. Pass what they need as an argument, and check access to it.
 - Derive views with `$derived` from `.current` (e.g. `incomplete`, `recentlyCompleted`). Don't cache derived shapes in `$state`.
+
+### Every remote function checks access itself
+
+- `query`, `form` and `command` can be called directly, by anyone, without loading their page. Start each one with `requireUser()` (`#lib/server/require-user.ts`).
+- IDs come from the client. For lists and their items, also use the guards in `#lib/server/list-access.ts`.
 
 ### Route-scoped stores
 
@@ -109,6 +117,9 @@ The app uses SvelteKit 5 experimental **remote functions** (`query`, `form`, `co
 ### Form `.enhance` pitfalls
 
 - The browser captures `FormData` **before** the `enhance` callback runs. Mutating the form's DOM inside the callback (e.g. regenerating a hidden `id` input) won't affect the submission. Regenerate such values via reactive `$state` bound with `value={...}` after the submit resolves.
+- The callback receives `{ element, submit, fields }`. Read values with `ctx.fields.text.value()`, which is `undefined` until the user edits the field, so fall back to the default: `ctx.fields.name.value() ?? item.name`.
+- Every named control must be spread from `form.fields.x.as(...)`, hidden inputs included. A hand-written `name` makes SvelteKit reject the whole submission. Defaults go in `.as('text', item.text)`, not `value={...}`.
+- Use `form.for(key)` for forms in a list, and for any form whose half-typed values shouldn't survive leaving the page.
 - Keep `enhance` callbacks short — build the override, call `dispatch` (or `submit().updates(override)`), done.
 
 ### Service worker caching
@@ -118,7 +129,7 @@ The app uses SvelteKit 5 experimental **remote functions** (`query`, `form`, `co
 
 ### Checklist for a new mutating route
 
-1. Query exposes data via `getX().current`; no shadowing.
+1. Query object is held by the store and read via `.current`; no shadowing.
 2. `form`/`command` handler calls `void getX().refresh()` at the end.
 3. Route-scoped `createXStore(...)` owns `.withOverride` transforms + offline dispatch.
 4. Overrides are idempotent.

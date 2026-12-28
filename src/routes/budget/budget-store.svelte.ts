@@ -1,7 +1,6 @@
-import type { RemoteQueryUpdate } from '@sveltejs/kit';
-import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
-import { encodeForm, offlineQueue } from '$lib/offline-queue.svelte';
-import type { BudgetFrequency, BudgetItemType } from '$lib/server/db/schema';
+import { getToastService, ToastMessage } from '#lib/components/toast/toastService.svelte.ts';
+import { encodeForm, offlineQueue, type FormSubmission } from '#lib/offline-queue.svelte.ts';
+import type { BudgetFrequency, BudgetItemType } from '#lib/server/db/schema.ts';
 import { getBudgetItems, getExpenses } from './data.remote';
 
 export type BudgetItem = {
@@ -26,11 +25,6 @@ export type Expense = {
 	createdAt: Date;
 };
 
-type EnhanceSubmit = () => Promise<boolean> & {
-	updates: (...updates: RemoteQueryUpdate[]) => Promise<boolean>;
-};
-type EnhanceArgs = { form: HTMLFormElement; submit: EnhanceSubmit };
-
 export function toMonthlyCents(amount: number, frequency: BudgetFrequency): number {
 	switch (frequency) {
 		case 'weekly':      return Math.round(amount * 52 / 12);
@@ -51,20 +45,25 @@ export function toPeriodCents(
 }
 
 export function createBudgetStore() {
+	// Held for as long as the store lives: SvelteKit drops a query once nothing
+	// references it, and reading `getX().current` in a $derived isn't a reference.
+	const itemsQuery = getBudgetItems();
+	const expensesQuery = getExpenses();
+
 	const toast = getToastService();
 	const offlineReleases = new Set<() => void>();
 
 	$effect(() =>
 		offlineQueue.onDrained(() => {
-			void getBudgetItems().refresh();
-			void getExpenses().refresh();
+			void itemsQuery.refresh();
+			void expensesQuery.refresh();
 			for (const r of offlineReleases) r();
 			offlineReleases.clear();
 		})
 	);
 
-	const allItems = $derived<BudgetItem[]>(getBudgetItems().current ?? []);
-	const allExpenses = $derived<Expense[]>(getExpenses().current ?? []);
+	const allItems = $derived<BudgetItem[]>(itemsQuery.current ?? []);
+	const allExpenses = $derived<Expense[]>(expensesQuery.current ?? []);
 
 	const incomings    = $derived(allItems.filter((i) => i.type === 'incoming'));
 	const outgoings    = $derived(allItems.filter((i) => i.type === 'outgoing'));
@@ -77,9 +76,9 @@ export function createBudgetStore() {
 	const monthlySavings     = $derived(savings.reduce((s, i) => s + toMonthlyCents(i.amount, i.frequency), 0));
 	const monthlyNet         = $derived(monthlyIncome - monthlyOutgoings - monthlyAllocations - monthlySavings);
 
-	function dispatch({ form, submit }: EnhanceArgs, override: () => void, errorMsg: string) {
+	function dispatch({ element, submit }: FormSubmission, override: () => void, errorMsg: string) {
 		if (!offlineQueue.online) {
-			offlineQueue.enqueue(form.action, encodeForm(form));
+			offlineQueue.enqueue(element.action, encodeForm(element));
 			offlineReleases.add(override);
 			return;
 		}
@@ -138,9 +137,12 @@ export function createBudgetStore() {
 			return { max: periodNet, remaining, spent, remainingPct, allocationLinePct, savingsLinePct, periodAllocs, periodSavings, status };
 		},
 
-		editItemHandler(itemId: string, updates: { name: string; amount: number; frequency: BudgetFrequency }) {
-			return (ctx: EnhanceArgs) => {
-				const override = getBudgetItems().withOverride((items) =>
+		editItemHandler(
+			itemId: string,
+			updates: { name: string; amount: number; frequency: BudgetFrequency }
+		) {
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) =>
 					items.map((i) => (i.id === itemId ? { ...i, ...updates } : i))
 				);
 				dispatch(ctx, override, 'Failed to save changes');
@@ -148,8 +150,8 @@ export function createBudgetStore() {
 		},
 
 		addItemHandler(optimistic: BudgetItem) {
-			return (ctx: EnhanceArgs) => {
-				const override = getBudgetItems().withOverride((items) => [
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) => [
 					...items.filter((i) => i.id !== optimistic.id),
 					optimistic
 				]);
@@ -158,8 +160,8 @@ export function createBudgetStore() {
 		},
 
 		removeItemHandler(itemId: string) {
-			return (ctx: EnhanceArgs) => {
-				const override = getBudgetItems().withOverride((items) =>
+			return (ctx: FormSubmission) => {
+				const override = itemsQuery.withOverride((items) =>
 					items.filter((i) => i.id !== itemId)
 				);
 				dispatch(ctx, override, 'Failed to delete item');
@@ -167,8 +169,8 @@ export function createBudgetStore() {
 		},
 
 		addExpenseHandler(optimistic: Expense) {
-			return (ctx: EnhanceArgs) => {
-				const override = getExpenses().withOverride((expenses) => [
+			return (ctx: FormSubmission) => {
+				const override = expensesQuery.withOverride((expenses) => [
 					optimistic,
 					...expenses.filter((e) => e.id !== optimistic.id)
 				]);
@@ -177,8 +179,8 @@ export function createBudgetStore() {
 		},
 
 		removeExpenseHandler(expenseId: string) {
-			return (ctx: EnhanceArgs) => {
-				const override = getExpenses().withOverride((expenses) =>
+			return (ctx: FormSubmission) => {
+				const override = expensesQuery.withOverride((expenses) =>
 					expenses.filter((e) => e.id !== expenseId)
 				);
 				dispatch(ctx, override, 'Failed to delete expense');

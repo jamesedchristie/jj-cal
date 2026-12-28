@@ -1,7 +1,7 @@
 <script lang="ts">
-	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { formatDate } from '$lib/week';
+	import BottomSheet from '#lib/components/BottomSheet.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { formatDate } from '#lib/week.ts';
 	import type { Ingredient } from './meals-store.svelte';
 
 	interface Props {

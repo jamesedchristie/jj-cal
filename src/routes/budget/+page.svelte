@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { BudgetFrequency, BudgetItemType } from '$lib/server/db/schema';
+	import type { BudgetFrequency, BudgetItemType } from '#lib/server/db/schema.ts';
 	import { SvelteDate, SvelteMap } from 'svelte/reactivity';
 	import { createBudgetStore, type BudgetItem, type Expense } from './budget-store.svelte';
 	import {
@@ -12,23 +12,21 @@
 	} from './data.remote';
 
 	const store = createBudgetStore();
-	const budget = $derived(getBudget().current);
+	const budgetQuery = getBudget(); // held so SvelteKit doesn't drop it (see budget-store)
+	const budget = $derived(budgetQuery.current);
+	// Only read by the add forms, which can't submit without its ID, so load it up front.
+	$effect(() => void budget);
 
 	// --- View ---
 	let view = $state<'plan' | 'log'>('plan');
 
 	// --- Plan state ---
 	let addingSection = $state<BudgetItemType | null>(null);
-	let addName = $state('');
-	let addAmount = $state('');
-	let addFrequency = $state<BudgetFrequency>('monthly');
-	let pendingItemId = $state(crypto.randomUUID());
+	// Its own instance, so a half-typed expense is dropped when you leave the page
+	const expenseForm = addExpense.for('new');
 
 	// --- Edit state ---
 	let editingItemId = $state<string | null>(null);
-	let editName = $state('');
-	let editAmount = $state('');
-	let editFrequency = $state<BudgetFrequency>('monthly');
 
 	// --- Period options (generated once) ---
 	type PeriodOption = { label: string; from: string; to: string };
@@ -72,11 +70,6 @@
 	// monthFrom drives the period when weekFrom is empty
 	let monthFrom = $state(MONTHS[0].from);
 	let weekFrom = $state('');
-	let expDesc = $state('');
-	let expAmount = $state('');
-	let expDate = $state(todaySydney());
-	let expCategoryId = $state('');
-	let pendingExpenseId = $state(crypto.randomUUID());
 
 	// --- Derived log data ---
 	const activePeriodType = $derived<'weekly' | 'monthly'>(weekFrom ? 'weekly' : 'monthly');
@@ -163,18 +156,12 @@
 			addingSection = null;
 		} else {
 			addingSection = type;
-			addName = '';
-			addAmount = '';
-			addFrequency = 'monthly';
 		}
 	}
 
 	function startEdit(item: BudgetItem) {
 		addingSection = null;
 		editingItemId = item.id;
-		editName = item.name;
-		editAmount = (item.amount / 100).toString();
-		editFrequency = item.frequency;
 	}
 
 	function cancelEdit() {
@@ -274,42 +261,41 @@
 									<li class="item-edit">
 										<form
 											{...editForm.enhance((ctx) => {
-												const name = editName.trim();
-												const dollars = parseFloat(editAmount);
-												if (!name || isNaN(dollars) || dollars <= 0) return;
-												const amount = Math.round(dollars * 100);
-												store.editItemHandler(item.id, { name, amount, frequency: editFrequency })(
-													ctx
-												);
+												// Fields only have a value once edited
+												const name = (ctx.fields.name.value() ?? item.name).trim();
+												const dollars = ctx.fields.amount.value() ?? item.amount / 100;
+												const frequency = ctx.fields.frequency.value() ?? item.frequency;
+												if (!name || !(dollars > 0)) return;
+												store.editItemHandler(item.id, {
+													name,
+													amount: Math.round(dollars * 100),
+													frequency: frequency as BudgetFrequency
+												})(ctx);
 												editingItemId = null;
 											})}
 										>
-											<input type="hidden" name="id" value={item.id} />
+											<input {...editForm.fields.id.as('hidden', item.id)} />
 											<div class="add-row">
 												<input
+													{...editForm.fields.name.as('text', item.name)}
 													class="input name-input"
 													type="text"
-													name="name"
-													bind:value={editName}
 													required
 													autocomplete="off"
 												/>
 												<div class="amount-wrap">
 													<span class="dollar-sign">$</span>
 													<input
+														{...editForm.fields.amount.as('number', item.amount / 100)}
 														class="input amount-input"
-														type="number"
-														name="amount"
 														step="0.01"
 														min="0.01"
-														bind:value={editAmount}
 														required
 													/>
 												</div>
 												<select
+													{...editForm.fields.frequency.as('select', item.frequency)}
 													class="input freq-select"
-													name="frequency"
-													bind:value={editFrequency}
 												>
 													<option value="weekly">Weekly</option>
 													<option value="fortnightly">Fortnightly</option>
@@ -330,7 +316,7 @@
 											})}
 											class="item-delete-form"
 										>
-											<input type="hidden" name="id" value={item.id} />
+											<input {...deleteForm.fields.id.as('hidden', item.id)} />
 											<button type="submit" class="btn-danger">Delete</button>
 										</form>
 									</li>
@@ -354,56 +340,55 @@
 					{/if}
 
 					{#if addingSection === type}
+						{@const addForm = addBudgetItem.for(type)}
 						<form
-							{...addBudgetItem.enhance((ctx) => {
-								const name = addName.trim();
-								const dollars = parseFloat(addAmount);
-								if (!name || isNaN(dollars) || dollars <= 0) return;
+							{...addForm.enhance((ctx) => {
+								const name = ctx.fields.name.value()?.trim();
+								const dollars = ctx.fields.amount.value();
+								const frequency = ctx.fields.frequency.value() ?? 'monthly';
+								if (!name || !dollars || dollars <= 0) return;
 								const optimistic: BudgetItem = {
-									id: pendingItemId,
+									id: crypto.randomUUID(),
 									budgetId: budget?.id ?? '',
 									name,
 									type,
 									amount: Math.round(dollars * 100),
-									frequency: addFrequency,
+									frequency: frequency as BudgetFrequency,
 									sortOrder: Date.now(),
 									createdAt: new Date()
 								};
 								store.addItemHandler(optimistic)(ctx);
-								addName = '';
-								addAmount = '';
+								ctx.element.reset();
 								addingSection = null;
-								pendingItemId = crypto.randomUUID();
 							})}
 							class="inline-add-form"
 						>
-							<input type="hidden" name="budget_id" value={budget?.id ?? ''} />
-							<input type="hidden" name="type" value={type} />
-							<input type="hidden" name="id" value={pendingItemId} />
+							<input {...addForm.fields.budget_id.as('hidden', budget?.id ?? '')} />
+							<input {...addForm.fields.type.as('hidden', type)} />
 							<div class="add-row">
 								<input
+									{...addForm.fields.name.as('text')}
 									class="input name-input"
 									type="text"
-									name="name"
 									placeholder="Name"
-									bind:value={addName}
 									required
 									autocomplete="off"
 								/>
 								<div class="amount-wrap">
 									<span class="dollar-sign">$</span>
 									<input
+										{...addForm.fields.amount.as('number')}
 										class="input amount-input"
-										type="number"
-										name="amount"
 										placeholder="0.00"
 										step="0.01"
 										min="0.01"
-										bind:value={addAmount}
 										required
 									/>
 								</div>
-								<select class="input freq-select" name="frequency" bind:value={addFrequency}>
+								<select
+									{...addForm.fields.frequency.as('select', 'monthly')}
+									class="input freq-select"
+								>
 									<option value="weekly">Weekly</option>
 									<option value="fortnightly">Fortnightly</option>
 									<option value="monthly">Monthly</option>
@@ -545,9 +530,10 @@
 											})}
 											class="delete-form"
 										>
-											<input type="hidden" name="id" value={expense.id} />
-											<button type="submit" class="delete-btn" aria-label="Remove expense">×</button
-											>
+											<input {...remover.fields.id.as('hidden', expense.id)} />
+											<button type="submit" class="delete-btn" aria-label="Remove expense">
+												×
+											</button>
 										</form>
 									</div>
 								</div>
@@ -565,58 +551,55 @@
 
 		<!-- Add expense form -->
 		<form
-			{...addExpense.enhance((ctx) => {
-				const desc = expDesc.trim();
-				const dollars = parseFloat(expAmount);
-				if (!desc || isNaN(dollars) || dollars <= 0 || !expDate) return;
+			{...expenseForm.enhance((ctx) => {
+				const desc = ctx.fields.description.value()?.trim();
+				const dollars = ctx.fields.amount.value();
+				const date = ctx.fields.date.value() ?? todaySydney();
+				if (!desc || !dollars || dollars <= 0 || !date) return;
 				const optimistic: Expense = {
-					id: pendingExpenseId,
+					id: crypto.randomUUID(),
 					budgetId: budget?.id ?? '',
 					amount: Math.round(dollars * 100),
 					description: desc,
-					date: expDate,
-					categoryId: expCategoryId || null,
+					date,
+					categoryId: ctx.fields.category_id.value() || null,
 					createdById: '',
 					createdAt: new Date()
 				};
 				store.addExpenseHandler(optimistic)(ctx);
-				expDesc = '';
-				expAmount = '';
-				expDate = todaySydney();
-				expCategoryId = '';
-				pendingExpenseId = crypto.randomUUID();
+				ctx.element.reset();
 			})}
 			class="expense-add-bar"
 		>
-			<input type="hidden" name="budget_id" value={budget?.id ?? ''} />
-			<input type="hidden" name="id" value={pendingExpenseId} />
+			<input {...expenseForm.fields.budget_id.as('hidden', budget?.id ?? '')} />
 			<div class="expense-add-row">
 				<input
+					{...expenseForm.fields.description.as('text')}
 					class="input exp-desc"
 					type="text"
-					name="description"
 					placeholder="Description"
-					bind:value={expDesc}
 					required
 					autocomplete="off"
 				/>
 				<div class="amount-wrap">
 					<span class="dollar-sign">$</span>
 					<input
+						{...expenseForm.fields.amount.as('number')}
 						class="input exp-amount"
-						type="number"
-						name="amount"
 						placeholder="0.00"
 						step="0.01"
 						min="0.01"
-						bind:value={expAmount}
 						required
 					/>
 				</div>
 			</div>
 			<div class="expense-add-row">
-				<input class="input exp-date" type="date" name="date" bind:value={expDate} required />
-				<select class="input exp-category" name="category_id" bind:value={expCategoryId}>
+				<input
+					{...expenseForm.fields.date.as('date', todaySydney())}
+					class="input exp-date"
+					required
+				/>
+				<select {...expenseForm.fields.category_id.as('select', '')} class="input exp-category">
 					<option value="">Other</option>
 					{#each store.allocations as a (a.id)}
 						<option value={a.id}>{a.name}</option>

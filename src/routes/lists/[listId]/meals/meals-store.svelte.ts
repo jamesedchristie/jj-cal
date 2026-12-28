@@ -1,9 +1,9 @@
-import type { RemoteQueryOverride } from '@sveltejs/kit';
-import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
-import { itemKey } from '$lib/item-order';
-import { offlineQueue } from '$lib/offline-queue.svelte';
-import { isEffectivelyComplete } from '$lib/recurrence';
-import { addDays } from '$lib/week';
+import type { RemoteQueryOverride } from '$app/server';
+import { getToastService, ToastMessage } from '#lib/components/toast/toastService.svelte.ts';
+import { itemKey } from '#lib/item-order.ts';
+import { offlineQueue } from '#lib/offline-queue.svelte.ts';
+import { isEffectivelyComplete } from '#lib/recurrence.ts';
+import { addDays } from '#lib/week.ts';
 import { getItems } from '../data.remote';
 import {
 	addDinner,
@@ -49,29 +49,26 @@ export function createMealsStore(listId: string) {
 	const toast = getToastService();
 	const offlineReleases = new Set<() => void>();
 
-	const plansQuery = () => getPlans({ listId });
-	const mealsQuery = () => getMeals({ listId });
+	// Held for as long as the store lives (see list-store)
+	const plansQuery = getPlans({ listId });
+	const mealsQuery = getMeals({ listId });
+	const itemsQuery = getItems(listId);
 
 	$effect(() =>
 		offlineQueue.onDrained(async () => {
 			const releases = [...offlineReleases];
 			offlineReleases.clear();
 			// Fresh data first, then drop the overrides (see list-store)
-			await Promise.allSettled([
-				plansQuery().refresh(),
-				mealsQuery().refresh(),
-				getItems().refresh()
-			]);
+			await Promise.allSettled([plansQuery.refresh(), mealsQuery.refresh(), itemsQuery.refresh()]);
 			for (const release of releases) release();
 		})
 	);
 
-	const plans = $derived<Plan[] | undefined>(plansQuery().current);
-	const meals = $derived<Meal[]>(mealsQuery().current ?? []);
-	const items = $derived(getItems().current ?? []);
-	// SvelteKit discards a query once nothing on screen reads it. Meals and items are
-	// often only read by an open sheet, so without this, closing the sheet would
-	// leave them stuck on old data.
+	const plans = $derived<Plan[] | undefined>(plansQuery.current);
+	const meals = $derived<Meal[]>(mealsQuery.current ?? []);
+	const items = $derived(itemsQuery.current ?? []);
+	// Meals and items are often only read by an open sheet. Reading them here as well
+	// loads them up front and keeps them current while it's closed.
 	$effect(() => void [plans, meals, items]);
 	const mealById = $derived(new Map(meals.map((m) => [m.id, m])));
 
@@ -161,7 +158,7 @@ export function createMealsStore(listId: string) {
 		savePlan(input: { id: string; startDate: string; days: number }) {
 			const { id, startDate, days } = input;
 			const args = { id, startDate, days, listId };
-			const override = plansQuery().withOverride((plans) => {
+			const override = plansQuery.withOverride((plans) => {
 				const dinners = plans.find((p) => p.id === id)?.dinners ?? [];
 				return [...plans.filter((p) => p.id !== id), { id, startDate, days, dinners }].sort(
 					(a, b) => a.startDate.localeCompare(b.startDate)
@@ -178,7 +175,7 @@ export function createMealsStore(listId: string) {
 
 		removePlan(id: string) {
 			const args = { id, listId };
-			const override = plansQuery().withOverride((plans) => plans.filter((p) => p.id !== id));
+			const override = plansQuery.withOverride((plans) => plans.filter((p) => p.id !== id));
 			return dispatch(
 				'meals:removePlan',
 				args,
@@ -191,7 +188,7 @@ export function createMealsStore(listId: string) {
 		addDinner(planId: string, day: number, title: string, mealId: string | null) {
 			const dinner = { id: crypto.randomUUID(), planId, day, title, mealId };
 			const args = { ...dinner, listId };
-			const override = plansQuery().withOverride((plans) =>
+			const override = plansQuery.withOverride((plans) =>
 				plans.map((p) =>
 					p.id === planId
 						? {
@@ -214,7 +211,7 @@ export function createMealsStore(listId: string) {
 
 		removeDinner(id: string) {
 			const args = { id, listId };
-			const override = plansQuery().withOverride((plans) =>
+			const override = plansQuery.withOverride((plans) =>
 				plans.map((p) => ({ ...p, dinners: p.dinners.filter((d) => d.id !== id) }))
 			);
 			return dispatch(
@@ -237,13 +234,13 @@ export function createMealsStore(listId: string) {
 			const id = input.id ?? crypto.randomUUID();
 			const args = { id, name, ingredients, dinnerId, listId };
 			const overrides = [
-				mealsQuery().withOverride((meals) => {
+				mealsQuery.withOverride((meals) => {
 					const lastHad = meals.find((m) => m.id === id)?.lastHad ?? null;
 					return [...meals.filter((m) => m.id !== id), { id, name, ingredients, lastHad }].sort(
 						(a, b) => a.name.localeCompare(b.name)
 					);
 				}),
-				plansQuery().withOverride((plans) =>
+				plansQuery.withOverride((plans) =>
 					plans.map((p) => ({
 						...p,
 						dinners: p.dinners.map((d) =>
@@ -264,8 +261,8 @@ export function createMealsStore(listId: string) {
 		removeMeal(id: string) {
 			const args = { id, listId };
 			const overrides = [
-				mealsQuery().withOverride((meals) => meals.filter((m) => m.id !== id)),
-				plansQuery().withOverride((plans) =>
+				mealsQuery.withOverride((meals) => meals.filter((m) => m.id !== id)),
+				plansQuery.withOverride((plans) =>
 					plans.map((p) => ({
 						...p,
 						dinners: p.dinners.map((d) => (d.mealId === id ? { ...d, mealId: null } : d))

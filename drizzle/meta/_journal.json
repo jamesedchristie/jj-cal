@@ -148,6 +148,13 @@
       "when": 1798419600000,
       "tag": "0020_meal_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1798488000000,
+      "tag": "0021_account_oauth_columns",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import Toast from '$lib/components/toast/Toast.svelte';
-	import { enqueueOrSubmit } from '$lib/offline-queue.svelte';
-	import type { EventRecurrenceRule } from '$lib/server/db/schema';
+	import Button from '#lib/components/Button.svelte';
+	import Toast from '#lib/components/toast/Toast.svelte';
+	import { offlineEnhance } from '#lib/offline-queue.svelte.ts';
+	import type { EventRecurrenceRule } from '#lib/server/db/schema.ts';
 	import { flip } from 'svelte/animate';
 	import { cubicOut } from 'svelte/easing';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -56,6 +56,7 @@
 	const rawSelectedMonthEvents = $derived(
 		await loadEvents({ year: selectedDate.getFullYear(), month: selectedDate.getMonth() + 1 })
 	);
+	const createCal = createNewCalendar.for('new');
 	const selectedDateEvents = $derived(
 		rawSelectedMonthEvents
 			.map((e) => new CalendarEvent(e))
@@ -132,7 +133,6 @@
 	let newEventEndsOn = $state('');
 	let showCreateCalendar = $state(false);
 	let showAddForm = $state(false);
-	let newCalName = $state('');
 
 	// Track keyboard height so the bottom sheet can float above it
 	let keyboardOffset = $state(0);
@@ -152,7 +152,7 @@
 		};
 	});
 	let newCalSlug = $derived(
-		newCalName
+		(createCal.fields.name.value() ?? '')
 			.toLowerCase()
 			.replace(/[^a-z0-9]+/g, '-')
 			.replace(/^-|-$/g, '')
@@ -216,13 +216,12 @@
 <div class="calendar-wrapper">
 	{#if showCreateCalendar}
 		<section class="create-calendar">
-			<form {...createNewCalendar.enhance(({ form, submit }) => enqueueOrSubmit(form, submit))}>
-				<input type="hidden" name="slug" value={newCalSlug} />
+			<form {...createCal.enhance(offlineEnhance)}>
+				<input {...createCal.fields.slug.as('hidden', newCalSlug)} />
 				<input
-					name="name"
+					{...createCal.fields.name.as('text')}
 					type="text"
 					placeholder="Calendar name"
-					bind:value={newCalName}
 					required
 				/>
 				<Button type="submit">Create</Button>

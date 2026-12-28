@@ -8,8 +8,14 @@ import {
 	getExpensesForBudget,
 	getOrCreateHouseholdBudget,
 	updateBudgetItem
-} from '$lib/server/db/queries';
+} from '#lib/server/db/queries.ts';
 import * as v from 'valibot';
+
+// Entered in dollars, stored in cents
+const dollarsField = v.pipe(
+	v.number(),
+	v.transform((dollars) => Math.round(dollars * 100))
+);
 
 export const getBudget = query(async () => {
 	const { locals } = getRequestEvent();
@@ -36,7 +42,7 @@ export const addBudgetItem = form(
 		budget_id: v.pipe(v.string(), v.nonEmpty()),
 		name: v.pipe(v.string(), v.trim(), v.nonEmpty()),
 		type: v.string(),
-		amount: v.pipe(v.string(), v.transform((s) => Math.round(parseFloat(s) * 100))),
+		amount: dollarsField,
 		frequency: v.string()
 	}),
 	async ({ budget_id, name, type, amount, frequency }) => {
@@ -58,7 +64,7 @@ export const editBudgetItem = form(
 	v.object({
 		id: v.pipe(v.string(), v.nonEmpty()),
 		name: v.pipe(v.string(), v.trim(), v.nonEmpty()),
-		amount: v.pipe(v.string(), v.transform((s) => Math.round(parseFloat(s) * 100))),
+		amount: dollarsField,
 		frequency: v.string()
 	}),
 	async ({ id, name, amount, frequency }) => {
@@ -83,7 +89,7 @@ export const addExpense = form(
 	v.object({
 		budget_id: v.pipe(v.string(), v.nonEmpty()),
 		description: v.pipe(v.string(), v.trim(), v.nonEmpty()),
-		amount: v.pipe(v.string(), v.transform((s) => Math.round(parseFloat(s) * 100))),
+		amount: dollarsField,
 		date: v.pipe(v.string(), v.nonEmpty()),
 		category_id: v.pipe(
 			v.optional(v.string(), ''),

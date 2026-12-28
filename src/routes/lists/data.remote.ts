@@ -1,6 +1,6 @@
 import { form, getRequestEvent, query } from '$app/server';
-import { createList, getListsWithCounts, reorderLists } from '$lib/server/db/queries';
-import type { ListType } from '$lib/server/db/schema';
+import { createList, getListsWithCounts, reorderLists } from '#lib/server/db/queries.ts';
+import type { ListType } from '#lib/server/db/schema.ts';
 import * as v from 'valibot';
 
 export const getLists = query(async () => {
@@ -14,7 +14,7 @@ export const reorderListsCmd = form(
 	async ({ ids }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await reorderLists(locals.db, ids.split(','));
+		await reorderLists(locals.db, locals.user.id, ids.split(','));
 		void getLists().refresh();
 	}
 );

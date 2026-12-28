@@ -1,8 +1,8 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 /// <reference types="./worker-configuration" />
-/// <reference types="vite-plugin-pwa/info" />
-import type { DrizzleClient } from '$lib/server/db';
-import type { Auth } from '$lib/server/auth';
+/// <reference types="@unplugin-pwa/core/info" />
+import type { DrizzleClient } from '#lib/server/db/index.ts';
+import type { Auth } from '#lib/server/auth.ts';
 
 declare global {
 	namespace App {
@@ -14,11 +14,6 @@ declare global {
 		}
 		// interface PageData {}
 		// interface PageState {}
-		interface Platform {
-			env: Env;
-			cf: CfProperties;
-			ctx: ExecutionContext;
-		}
 	}
 }
 

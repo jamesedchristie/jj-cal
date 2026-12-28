@@ -1,4 +1,4 @@
-import { getInviteByToken } from '$lib/server/db/queries';
+import { getInviteByToken } from '#lib/server/db/queries.ts';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 

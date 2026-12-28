@@ -1,8 +1,8 @@
 <script lang="ts">
-	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { itemKey } from '$lib/item-order';
-	import { formatDate } from '$lib/week';
+	import BottomSheet from '#lib/components/BottomSheet.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { itemKey } from '#lib/item-order.ts';
+	import { formatDate } from '#lib/week.ts';
 	import { tick, untrack } from 'svelte';
 	import type { Dinner, Meal } from './meals-store.svelte';
 

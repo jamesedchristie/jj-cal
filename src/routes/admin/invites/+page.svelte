@@ -1,6 +1,6 @@
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import { enqueueOrSubmit } from '$lib/offline-queue.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { offlineEnhance } from '#lib/offline-queue.svelte.ts';
 	import { generateInvite, getInvites, revokeInviteAction } from './data.remote';
 
 	const inviteList = $derived(await getInvites());
@@ -57,7 +57,7 @@
 		Links expire after 7 days.
 	</p>
 
-	<form {...generateInvite.enhance(({ form, submit }) => enqueueOrSubmit(form, submit))}>
+	<form {...generateInvite.enhance(offlineEnhance)}>
 		<Button type="submit">Generate invite link</Button>
 	</form>
 
@@ -65,6 +65,7 @@
 		<ul class="invite-list">
 			{#each inviteList as invite (invite.id)}
 				{@const active = isActive(invite)}
+				{@const revoke = revokeInviteAction.for(invite.id)}
 				<li class="invite-item" class:inactive={!active}>
 					<div class="invite-meta">
 						<span class="token">{invite.token.slice(0, 12)}…</span>
@@ -84,12 +85,8 @@
 						<div class="invite-actions">
 							<Button onclick={() => copyLink(invite.token)}>Copy link</Button>
 							<Button onclick={() => (qrToken = invite.token)}>QR code</Button>
-							<form
-								{...revokeInviteAction.enhance(({ form, submit }) =>
-									enqueueOrSubmit(form, submit)
-								)}
-							>
-								<input {...revokeInviteAction.fields.id.as('hidden', invite.id)} />
+							<form {...revoke.enhance(offlineEnhance)}>
+								<input {...revoke.fields.id.as('hidden', invite.id)} />
 								<Button type="submit">Revoke</Button>
 							</form>
 						</div>

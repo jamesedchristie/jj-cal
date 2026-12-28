@@ -49,6 +49,11 @@ export const accountsTable = sqliteTable('account', {
 	refreshToken: text('refresh_token'),
 	idToken: text('id_token'),
 	expiresAt: integer('expires_at', { mode: 'timestamp' }),
+	// Only used by OAuth providers, which we don't have, but better-auth 1.7+
+	// refuses to start without them.
+	accessTokenExpiresAt: integer('access_token_expires_at', { mode: 'timestamp' }),
+	refreshTokenExpiresAt: integer('refresh_token_expires_at', { mode: 'timestamp' }),
+	scope: text('scope'),
 	password: text('password'),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull()
@@ -115,7 +120,7 @@ export const listsTable = sqliteTable('list', {
 	createdById: text('created_by_id').notNull().references(() => usersTable.id),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 	sortOrder: integer('sort_order').notNull().default(0),
-	// jj-cal-k3sr: item names in their remembered order — see $lib/item-order
+	// jj-cal-k3sr: item names in their remembered order — see #lib/item-order
 	itemOrder: text('item_order', { mode: 'json' }).$type<string[]>()
 });
 
@@ -151,7 +156,7 @@ export const mealsTable = sqliteTable(
 			.notNull()
 			.references(() => listsTable.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(),
-		// Item names, matched to the list's items with itemKey() from $lib/item-order
+		// Item names, matched to the list's items with itemKey() from #lib/item-order
 		ingredients: text('ingredients', { mode: 'json' }).$type<string[]>().notNull(),
 		createdById: text('created_by_id').notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()

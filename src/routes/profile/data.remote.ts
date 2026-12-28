@@ -1,6 +1,6 @@
 import { form, getRequestEvent } from '$app/server';
-import { createAuth } from '$lib/server/auth';
-import { fail } from '@sveltejs/kit';
+import { createAuth } from '#lib/server/auth.ts';
+import { error } from '@sveltejs/kit';
 import * as v from 'valibot';
 
 const VALID_COLOURS = [
@@ -21,7 +21,7 @@ export const updateProfile = form(
 	}),
 	async ({ displayName, colour }) => {
 		const { locals, request } = getRequestEvent();
-		if (!locals.user) return fail(401, { message: 'Not authenticated' });
+		if (!locals.user) error(401, 'Not authenticated');
 
 		const auth = createAuth(locals.db);
 		await auth.api.updateUser({

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { sortable } from '$lib/sortable';
+	import { sortable } from '#lib/sortable.ts';
 	import type { ListItem } from './list-store.svelte';
 
 	interface Props {

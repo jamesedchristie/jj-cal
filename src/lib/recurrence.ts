@@ -7,7 +7,7 @@
  * virtual check is layered on top at display time.
  */
 
-import type { RecurrenceInterval } from '$lib/server/db/schema';
+import type { RecurrenceInterval } from '#lib/server/db/schema.ts';
 
 export { type RecurrenceInterval };
 

@@ -1,14 +1,9 @@
-import type { RemoteQueryOverride, RemoteQueryUpdate } from '@sveltejs/kit';
-import { encodeForm, offlineQueue } from '$lib/offline-queue.svelte';
-import { isEffectivelyComplete, type RecurrenceInterval } from '$lib/recurrence';
+import type { RemoteQueryOverride } from '$app/server';
+import { encodeForm, offlineQueue, type FormSubmission } from '#lib/offline-queue.svelte.ts';
+import { isEffectivelyComplete, type RecurrenceInterval } from '#lib/recurrence.ts';
 import { getTaskItems } from './data.remote';
 
 type TaskItem = Awaited<ReturnType<typeof getTaskItems>>[number];
-
-type EnhanceSubmit = () => Promise<boolean> & {
-	updates: (...updates: RemoteQueryUpdate[]) => Promise<boolean>;
-};
-type EnhanceArgs = { form: HTMLFormElement; submit: EnhanceSubmit };
 
 type AddInput = {
 	id: string;
@@ -39,7 +34,10 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 		})
 	);
 
-	const items = $derived<TaskItem[]>(getTaskItems(getMode()).current ?? []);
+	// Kept in its own $derived so the query stays referenced: SvelteKit drops it
+	// otherwise, and reading `getX().current` in a $derived isn't a reference.
+	const query = $derived(getTaskItems(getMode()));
+	const items = $derived<TaskItem[]>(query.current ?? []);
 	const incomplete = $derived(items.filter((t) => !isEffectivelyComplete(t)));
 	const complete = $derived(items.filter((t) => isEffectivelyComplete(t)));
 	const oneDayAgo = $derived(Date.now() - 24 * 60 * 60 * 1000);
@@ -51,12 +49,12 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 	);
 
 	function dispatch(
-		{ form, submit }: EnhanceArgs,
+		{ element, submit }: FormSubmission,
 		overrides: { release1: RemoteQueryOverride; release2: RemoteQueryOverride }
 	) {
 		const { release1, release2 } = overrides;
 		if (!offlineQueue.online) {
-			offlineQueue.enqueue(form.action, encodeForm(form));
+			offlineQueue.enqueue(element.action, encodeForm(element));
 			offlineReleases.add(release1);
 			offlineReleases.add(release2);
 			return;
@@ -79,7 +77,7 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 		},
 
 		toggleHandler(itemId: string, completed: boolean) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const overrides = applyToBothViews((items) =>
 					items.map((i) =>
 						i.id === itemId ? { ...i, completed, completedAt: completed ? new Date() : null } : i
@@ -90,14 +88,14 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 		},
 
 		removeHandler(itemId: string) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const overrides = applyToBothViews((items) => items.filter((i) => i.id !== itemId));
 				dispatch(ctx, overrides);
 			};
 		},
 
 		editHandler(itemId: string, newText: string) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const overrides = applyToBothViews((items) =>
 					items.map((i) => (i.id === itemId ? { ...i, text: newText } : i))
 				);
@@ -106,7 +104,7 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 		},
 
 		addHandler(input: AddInput) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const optimistic: TaskItem = {
 					id: input.id,
 					listId: input.listId,
@@ -130,9 +128,9 @@ export function createTasksStore(getMode: () => 'mine' | 'all') {
 			};
 		},
 
-		reorderHandler() {
-			return (ctx: EnhanceArgs & { data: { ids: string } }) => {
-				const ids = ctx.data.ids.split(',');
+		reorderHandler(orderedIds: string) {
+			return (ctx: FormSubmission) => {
+				const ids = orderedIds.split(',');
 				const rank = new Map(ids.map((id, idx) => [id, idx]));
 				const overrides = applyToBothViews((items) =>
 					[...items].sort((a, b) => {

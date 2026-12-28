@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import Button from '$lib/components/Button.svelte';
-	import { addDays, formatDate, sydneyToday, timeAgo } from '$lib/week';
+	import Button from '#lib/components/Button.svelte';
+	import { addDays, formatDate, sydneyToday, timeAgo } from '#lib/week.ts';
 	import { getList } from '../data.remote';
 	import DinnerSheet from './DinnerSheet.svelte';
 	import GroceriesSheet from './GroceriesSheet.svelte';
@@ -11,7 +11,7 @@
 	import { createMealsStore, type Dinner, type Meal, type Plan } from './meals-store.svelte';
 	import StartSheet from './StartSheet.svelte';
 
-	const list = $derived(await getList());
+	const list = $derived(await getList(page.params.listId!));
 	const canEdit = $derived(list.role === 'owner' || list.role === 'editor');
 	const today = sydneyToday();
 
@@ -126,7 +126,11 @@
 
 <div class="page">
 	<div class="page-header">
-		<a href={resolve(`/lists/${list.id}`)} class="icon-btn" aria-label="Back to {list.name}">
+		<a
+			href={resolve('/lists/[listId]', { listId: list.id })}
+			class="icon-btn"
+			aria-label="Back to {list.name}"
+		>
 			{@render chevron('15 18 9 12 15 6')}
 		</a>
 		<h1>Dinners</h1>
