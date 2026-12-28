@@ -76,7 +76,7 @@ export const updateShare = form(
 		if (!locals.user) throw 'Not authenticated';
 		const access = await getListAccess(locals.db, list_id, locals.user.id);
 		if (access !== 'owner') error(403, 'Only the owner can manage sharing');
-		await updateResourceSharePermission(locals.db, share_id, permission);
+		await updateResourceSharePermission(locals.db, 'list', list_id, share_id, permission);
 		void getShares(list_id).refresh();
 	}
 );
@@ -88,7 +88,7 @@ export const removeShare = form(
 		if (!locals.user) throw 'Not authenticated';
 		const access = await getListAccess(locals.db, list_id, locals.user.id);
 		if (access !== 'owner') error(403, 'Only the owner can manage sharing');
-		await removeResourceShare(locals.db, share_id);
+		await removeResourceShare(locals.db, 'list', list_id, share_id);
 		void getShares(list_id).refresh();
 		void getShareableUsers(list_id).refresh();
 	}

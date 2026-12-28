@@ -12,6 +12,7 @@ import {
 } from '#lib/server/db/queries.ts';
 import type { RecurrenceInterval } from '#lib/server/db/schema.ts';
 import { requireItemEditor, requireListEditor } from '#lib/server/list-access.ts';
+import { requireUser } from '#lib/server/require-user.ts';
 import * as v from 'valibot';
 
 const recurrenceField = v.pipe(
@@ -44,6 +45,7 @@ export const getTaskItems = query(v.picklist(['mine', 'all']), async (mode) => {
 });
 
 export const getUsers = query(async () => {
+	requireUser();
 	const { locals } = getRequestEvent();
 	return getUsersBasic(locals.db);
 });

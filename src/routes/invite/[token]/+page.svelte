@@ -5,6 +5,8 @@
 	import TextInput from '#lib/components/TextInput.svelte';
 	import UserAvatar from '#lib/components/UserAvatar.svelte';
 
+	let { data } = $props();
+
 	const COLOURS = [
 		{ id: 'family-1', label: 'Red' },
 		{ id: 'family-2', label: 'Orange' },
@@ -31,7 +33,7 @@
 		try {
 			const res = await fetch('/api/auth/sign-up/email', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
+				headers: { 'Content-Type': 'application/json', 'x-invite-token': data.token },
 				body: JSON.stringify({
 					name: username,
 					// better-auth requires an email; we synthesise a local-only one.

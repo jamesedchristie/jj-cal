@@ -86,6 +86,11 @@ The app uses SvelteKit's experimental **remote functions** (`query`, `form`, `co
 - Queries can't read `params` or `url` from `getRequestEvent()`. Pass what they need as an argument, and check access to it.
 - Derive views with `$derived` from `.current` (e.g. `incomplete`, `recentlyCompleted`). Don't cache derived shapes in `$state`.
 
+### Every remote function checks access itself
+
+- `query`, `form` and `command` can be called directly, by anyone, without loading their page. Start each one with `requireUser()` (`#lib/server/require-user.ts`).
+- IDs come from the client. For lists and their items, also use the guards in `#lib/server/list-access.ts`.
+
 ### Route-scoped stores
 
 - A page that owns more than one or two mutations should expose a `createXStore(...)` factory in a `x-store.svelte.ts` co-located with the route. The factory encapsulates the remote calls, optimistic overrides, and offline handling so the `+page.svelte` stays dumb (rendering + form wiring only).

@@ -9,11 +9,13 @@ import {
 	updateEventText
 } from '#lib/server/db/queries.ts';
 import type { EventRecurrenceRule } from '#lib/server/db/schema.ts';
+import { requireUser } from '#lib/server/require-user.ts';
 import { redirect } from '@sveltejs/kit';
 import { Temporal } from 'temporal-polyfill';
 import * as v from 'valibot';
 
 export const getCalendars = query(async () => {
+	requireUser();
 	const { locals } = getRequestEvent();
 	return getAllCalendars(locals.db);
 });
@@ -21,6 +23,7 @@ export const getCalendars = query(async () => {
 export const loadEvents = query(
 	'unchecked',
 	async ({ year, month }: { year: number; month: number }) => {
+		requireUser();
 		const { locals } = getRequestEvent();
 		return getEventsForMonthAllCalendars(locals.db, year, month);
 	}
@@ -81,6 +84,7 @@ export const addEventToDate = command(
 export const editEvent = command(
 	'unchecked',
 	async ({ id, text }: { id: number; text: string }) => {
+		requireUser();
 		const { locals } = getRequestEvent();
 		try {
 			await updateEventText(locals.db, id, text);
@@ -96,6 +100,7 @@ export const editEvent = command(
 );
 
 export const removeEvent = command('unchecked', async ({ id }: { id: number }) => {
+	requireUser();
 	const { locals } = getRequestEvent();
 	try {
 		await deleteEvent(locals.db, id);
@@ -118,6 +123,7 @@ export const removeFutureEvents = command(
 		recurrenceGroupId: string;
 		fromDatetime: number;
 	}) => {
+		requireUser();
 		const { locals } = getRequestEvent();
 		try {
 			await deleteFutureEvents(locals.db, recurrenceGroupId, fromDatetime);

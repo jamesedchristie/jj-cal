@@ -65,6 +65,11 @@ export async function getInviteByToken(db: DrizzleClient, token: string) {
 	return rows[0] ?? null;
 }
 
+export async function isInviteUsable(db: DrizzleClient, token: string) {
+	const invite = await getInviteByToken(db, token);
+	return !!invite && !invite.revokedAt && invite.expiresAt > new Date();
+}
+
 export async function revokeInvite(db: DrizzleClient, id: string) {
 	await db
 		.update(invitesTable)
@@ -389,19 +394,36 @@ export async function shareResource(
 	return rows[0].id;
 }
 
+/** Matches a share only if it belongs to the resource the caller was checked against. */
+const shareOfResource = (resourceType: ResourceType, resourceId: string, shareId: string) =>
+	and(
+		eq(resourceSharesTable.id, shareId),
+		eq(resourceSharesTable.resourceType, resourceType),
+		eq(resourceSharesTable.resourceId, resourceId)
+	);
+
 export async function updateResourceSharePermission(
 	db: DrizzleClient,
+	resourceType: ResourceType,
+	resourceId: string,
 	shareId: string,
 	permission: Permission
 ) {
 	await db
 		.update(resourceSharesTable)
 		.set({ permission })
-		.where(eq(resourceSharesTable.id, shareId));
+		.where(shareOfResource(resourceType, resourceId, shareId));
 }
 
-export async function removeResourceShare(db: DrizzleClient, shareId: string) {
-	await db.delete(resourceSharesTable).where(eq(resourceSharesTable.id, shareId));
+export async function removeResourceShare(
+	db: DrizzleClient,
+	resourceType: ResourceType,
+	resourceId: string,
+	shareId: string
+) {
+	await db
+		.delete(resourceSharesTable)
+		.where(shareOfResource(resourceType, resourceId, shareId));
 }
 
 export async function getResourceSharesForResource(
@@ -636,10 +658,21 @@ export async function addNamesToList(
 	return reviveIds.length + created.length;
 }
 
-export async function reorderLists(db: DrizzleClient, orderedIds: string[]) {
+/** Lists the user can't see are left alone. */
+export async function reorderLists(db: DrizzleClient, userId: string, orderedIds: string[]) {
+	const sharedWithUser = db
+		.select({ id: resourceSharesTable.resourceId })
+		.from(resourceSharesTable)
+		.where(
+			and(eq(resourceSharesTable.resourceType, 'list'), eq(resourceSharesTable.userId, userId))
+		);
+	const visible = or(eq(listsTable.createdById, userId), inArray(listsTable.id, sharedWithUser));
 	await Promise.all(
 		orderedIds.map((id, i) =>
-			db.update(listsTable).set({ sortOrder: i }).where(eq(listsTable.id, id))
+			db
+				.update(listsTable)
+				.set({ sortOrder: i })
+				.where(and(eq(listsTable.id, id), visible))
 		)
 	);
 }

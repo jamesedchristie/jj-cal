@@ -14,7 +14,7 @@ export const reorderListsCmd = form(
 	async ({ ids }) => {
 		const { locals } = getRequestEvent();
 		if (!locals.user) throw 'Not authenticated';
-		await reorderLists(locals.db, ids.split(','));
+		await reorderLists(locals.db, locals.user.id, ids.split(','));
 		void getLists().refresh();
 	}
 );

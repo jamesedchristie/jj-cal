@@ -10,8 +10,10 @@
 import { dev } from '$app/env';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
 import type { DrizzleClient } from './db';
+import { isInviteUsable } from './db/queries';
 import { accountsTable, sessionsTable, usersTable, verificationsTable } from './db/schema';
 
 export function createAuth(db: DrizzleClient) {
@@ -56,6 +58,20 @@ export function createAuth(db: DrizzleClient) {
 			// No email verification — we have no email transport.
 			requireEmailVerification: false,
 			autoSignIn: true
+		},
+
+		hooks: {
+			// Joining needs a live invite. Only calls made by our own code (seeding the
+			// first admin) have no request.
+			before: createAuthMiddleware(async (ctx) => {
+				if (ctx.path !== '/sign-up/email' || !ctx.request) return;
+				const token = ctx.request.headers.get('x-invite-token');
+				if (!token || !(await isInviteUsable(db, token))) {
+					throw new APIError('FORBIDDEN', {
+						message: 'You need a valid invite link to create an account'
+					});
+				}
+			})
 		},
 
 		// Declare app-level custom fields so better-auth includes them in the

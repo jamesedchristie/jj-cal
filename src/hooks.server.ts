@@ -43,9 +43,10 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.user = user;
 	event.locals.session = user ? session!.session : null;
 
-	// Guard all app routes — unauthenticated users go to the login page.
+	// Guard all app routes — unauthenticated users go to the login page. Remote function
+	// calls are guarded whatever their path: it comes from a header the caller controls.
 	const appPaths = ['/calendars', '/tasks', '/lists', '/profile', '/budget'];
-	if (!user && appPaths.some((p) => event.url.pathname.startsWith(p))) {
+	if (!user && (event.isRemoteRequest || appPaths.some((p) => event.url.pathname.startsWith(p)))) {
 		redirect(303, '/');
 	}
 	// Admin routes: must be logged in AND be an admin.
