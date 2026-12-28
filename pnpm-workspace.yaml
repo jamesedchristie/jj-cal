@@ -1,0 +1,13 @@
+# Older pnpm versions refuse a workspace file without this.
+packages:
+  - '.'
+
+# Which packages may run install scripts. pnpm 11 and later read allowBuilds and
+# fail the install if any package with a script isn't listed; pnpm 10 reads
+# onlyBuiltDependencies.
+allowBuilds:
+  esbuild: true
+  sharp: false
+  workerd: false
+onlyBuiltDependencies:
+  - esbuild

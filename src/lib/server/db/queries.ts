@@ -1,4 +1,6 @@
-import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, or } from 'drizzle-orm';
+import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
+import { isEffectivelyComplete } from '$lib/recurrence';
+import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { type DrizzleClient } from '.';
 import {
 	budgetItemsTable,
@@ -9,6 +11,9 @@ import {
 	invitesTable,
 	listItemsTable,
 	listsTable,
+	mealPlanDinnersTable,
+	mealPlansTable,
+	mealsTable,
 	type BudgetFrequency,
 	type BudgetItemType,
 	type EventRecurrenceRule,
@@ -453,20 +458,167 @@ export async function createListItem(
 	return rows[0];
 }
 
-export async function updateListItemText(db: DrizzleClient, id: string, text: string) {
-	await db.update(listItemsTable).set({ text }).where(eq(listItemsTable.id, id));
+export async function getListIdForItem(db: DrizzleClient, itemId: string): Promise<string | null> {
+	const rows = await db
+		.select({ listId: listItemsTable.listId })
+		.from(listItemsTable)
+		.where(eq(listItemsTable.id, itemId))
+		.limit(1);
+	return rows[0]?.listId ?? null;
+}
+
+// Item writes take the list the caller has checked access to, and only match
+// items in it. An item ID from any other list does nothing.
+const itemInList = (id: string, listId: string) =>
+	and(eq(listItemsTable.id, id), eq(listItemsTable.listId, listId));
+
+export async function updateListItemText(
+	db: DrizzleClient,
+	listId: string,
+	id: string,
+	text: string
+) {
+	await db.update(listItemsTable).set({ text }).where(itemInList(id, listId));
 }
 
 export async function updateListName(db: DrizzleClient, id: string, name: string) {
 	await db.update(listsTable).set({ name }).where(eq(listsTable.id, id));
 }
 
-export async function reorderListItems(db: DrizzleClient, orderedIds: string[]) {
-	await Promise.all(
-		orderedIds.map((id, i) =>
-			db.update(listItemsTable).set({ sortOrder: i }).where(eq(listItemsTable.id, id))
-		)
+export async function reorderListItems(
+	db: DrizzleClient,
+	listIds: string[],
+	orderedIds: string[]
+) {
+	// One statement rather than one per item: this also runs on every add, and D1
+	// caps both queries per request and bound parameters per query.
+	const ids = JSON.stringify(orderedIds);
+	const lists = JSON.stringify(listIds);
+	await db.run(sql`
+		UPDATE list_item
+		SET sort_order = (SELECT key FROM json_each(${ids}) WHERE value = list_item.id)
+		WHERE id IN (SELECT value FROM json_each(${ids}))
+			AND list_id IN (SELECT value FROM json_each(${lists}))
+	`);
+}
+
+/** jj-cal-k3sr: learn from a manual reorder so re-added items land in the same spot. */
+export async function rememberItemOrder(db: DrizzleClient, listId: string, orderedIds: string[]) {
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	if (!list || !remembersOrder(list.type)) return;
+
+	const textById = new Map(items.map((i) => [i.id, i.text]));
+	const texts = orderedIds.flatMap((id) => textById.get(id) ?? []);
+	await db
+		.update(listsTable)
+		.set({ itemOrder: learnOrder(list.itemOrder, texts) })
+		.where(eq(listsTable.id, listId));
+}
+
+/**
+ * jj-cal-k3sr: move a newly added (or un-ticked) item to its remembered spot.
+ * Does nothing if the list has no memory of it.
+ */
+export async function moveItemToRememberedSpot(db: DrizzleClient, listId: string, itemId: string) {
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	const item = items.find((i) => i.id === itemId);
+	if (!list || !item || !remembersOrder(list.type)) return;
+
+	const others = items.filter((i) => i.id !== itemId && !isEffectivelyComplete(i));
+	const index = rememberedIndex(
+		others.map((i) => i.text),
+		item.text,
+		list.itemOrder
 	);
+	if (index === null) return;
+	await reorderListItems(
+		db,
+		[listId],
+		others.toSpliced(index, 0, item).map((i) => i.id)
+	);
+}
+
+/**
+ * jj-cal-gr8i: put a batch of named items on a list, each in its remembered
+ * spot. Names already showing on the list are skipped, and a completed item with
+ * the same name is un-ticked rather than duplicated. Returns how many were added.
+ */
+export async function addNamesToList(
+	db: DrizzleClient,
+	input: { listId: string; names: string[]; userId: string }
+): Promise<number> {
+	const { listId, names, userId } = input;
+	const [[list], items] = await Promise.all([
+		db.select().from(listsTable).where(eq(listsTable.id, listId)).limit(1),
+		getListItems(db, listId)
+	]);
+	if (!list) return 0;
+	const order = remembersOrder(list.type) ? list.itemOrder : null;
+
+	const showing: { id: string; text: string }[] = items.filter((i) => !isEffectivelyComplete(i));
+	const taken = new Set(showing.map((i) => itemKey(i.text)));
+	const completed = new Map(
+		items
+			.filter(isEffectivelyComplete)
+			.sort((a, b) => (a.completedAt?.getTime() ?? 0) - (b.completedAt?.getTime() ?? 0))
+			.map((i) => [itemKey(i.text), i])
+	);
+
+	const reviveIds: string[] = [];
+	const created: { id: string; text: string }[] = [];
+	for (const name of names) {
+		const text = name.trim();
+		const key = itemKey(text);
+		if (!key || taken.has(key)) continue;
+		taken.add(key);
+
+		let item: { id: string; text: string } | undefined = completed.get(key);
+		if (item) {
+			reviveIds.push(item.id);
+		} else {
+			item = { id: crypto.randomUUID(), text };
+			created.push(item);
+		}
+		const index = rememberedIndex(
+			showing.map((i) => i.text),
+			text,
+			order
+		);
+		showing.splice(index ?? showing.length, 0, item);
+	}
+	if (reviveIds.length + created.length === 0) return 0;
+
+	// D1 allows 100 bound parameters per statement, so insert in small batches.
+	const now = new Date();
+	for (let i = 0; i < created.length; i += 8) {
+		await db.insert(listItemsTable).values(
+			created.slice(i, i + 8).map((item) => ({
+				...item,
+				listId,
+				createdById: userId,
+				createdAt: now
+			}))
+		);
+	}
+	if (reviveIds.length > 0) {
+		await db.run(sql`
+			UPDATE list_item SET completed = 0, completed_at = NULL
+			WHERE list_id = ${listId}
+				AND id IN (SELECT value FROM json_each(${JSON.stringify(reviveIds)}))
+		`);
+	}
+	await reorderListItems(
+		db,
+		[listId],
+		showing.map((i) => i.id)
+	);
+	return reviveIds.length + created.length;
 }
 
 export async function reorderLists(db: DrizzleClient, orderedIds: string[]) {
@@ -477,17 +629,22 @@ export async function reorderLists(db: DrizzleClient, orderedIds: string[]) {
 	);
 }
 
-export async function setListItemCompleted(db: DrizzleClient, id: string, completed: boolean) {
+export async function setListItemCompleted(
+	db: DrizzleClient,
+	listId: string,
+	id: string,
+	completed: boolean
+) {
 	const rows = await db
 		.update(listItemsTable)
 		.set({ completed, completedAt: completed ? new Date() : null })
-		.where(eq(listItemsTable.id, id))
+		.where(itemInList(id, listId))
 		.returning();
 	return rows[0];
 }
 
-export async function deleteListItem(db: DrizzleClient, id: string) {
-	await db.delete(listItemsTable).where(eq(listItemsTable.id, id));
+export async function deleteListItem(db: DrizzleClient, listId: string, id: string) {
+	await db.delete(listItemsTable).where(itemInList(id, listId));
 }
 
 export async function getEventsForMonth(
@@ -635,7 +792,7 @@ export async function getTaskItemsForUser(
 	if (todoLists.length === 0) return [];
 	const listIds = todoLists.map((l) => l.id);
 
-	const listNameMap = new Map(todoLists.map((l) => [l.id, l.name]));
+	const listById = new Map(todoLists.map((l) => [l.id, l]));
 
 	const rows = await db
 		.select()
@@ -653,7 +810,14 @@ export async function getTaskItemsForUser(
 		)
 		.orderBy(asc(listItemsTable.sortOrder), asc(listItemsTable.createdAt));
 
-	return rows.map((item) => ({ ...item, listName: listNameMap.get(item.listId) ?? '' }));
+	return rows.map((item) => {
+		const list = listById.get(item.listId);
+		return {
+			...item,
+			listName: list?.name ?? '',
+			canEdit: list !== undefined && list.role !== 'viewer'
+		};
+	});
 }
 
 // ---------------------------------------------------------------------------
@@ -737,4 +901,175 @@ export async function createExpense(
 
 export async function deleteExpense(db: DrizzleClient, id: string) {
 	await db.delete(expensesTable).where(eq(expensesTable.id, id));
+}
+
+// ---------------------------------------------------------------------------
+// jj-cal-gr8i: meal planning
+// ---------------------------------------------------------------------------
+
+const plansOfList = (db: DrizzleClient, listId: string) =>
+	db.select({ id: mealPlansTable.id }).from(mealPlansTable).where(eq(mealPlansTable.listId, listId));
+
+/** Saved meals with the date each was last planned for, up to and including `today`. */
+export async function getMealsForList(db: DrizzleClient, listId: string, today: string) {
+	const date = sql<string>`date(${mealPlansTable.startDate}, ${mealPlanDinnersTable.day} || ' days')`;
+	const [meals, history] = await Promise.all([
+		db.select().from(mealsTable).where(eq(mealsTable.listId, listId)).orderBy(asc(mealsTable.name)),
+		db
+			.select({ mealId: mealPlanDinnersTable.mealId, date: sql<string>`max(${date})` })
+			.from(mealPlanDinnersTable)
+			.innerJoin(mealPlansTable, eq(mealPlansTable.id, mealPlanDinnersTable.planId))
+			.where(and(eq(mealPlansTable.listId, listId), lte(date, today)))
+			.groupBy(mealPlanDinnersTable.mealId)
+	]);
+	const lastHad = new Map(history.map((h) => [h.mealId, h.date]));
+	return meals.map(({ id, name, ingredients }) => ({
+		id,
+		name,
+		ingredients,
+		lastHad: lastHad.get(id) ?? null
+	}));
+}
+
+/** Every plan for the list with its dinners, oldest first. */
+export async function getMealPlans(db: DrizzleClient, listId: string) {
+	const [plans, dinners] = await Promise.all([
+		db
+			.select({
+				id: mealPlansTable.id,
+				startDate: mealPlansTable.startDate,
+				days: mealPlansTable.days
+			})
+			.from(mealPlansTable)
+			.where(eq(mealPlansTable.listId, listId))
+			.orderBy(asc(mealPlansTable.startDate), asc(mealPlansTable.createdAt)),
+		db
+			.select({
+				id: mealPlanDinnersTable.id,
+				planId: mealPlanDinnersTable.planId,
+				day: mealPlanDinnersTable.day,
+				mealId: mealPlanDinnersTable.mealId,
+				title: mealPlanDinnersTable.title
+			})
+			.from(mealPlanDinnersTable)
+			.where(inArray(mealPlanDinnersTable.planId, plansOfList(db, listId)))
+			.orderBy(asc(mealPlanDinnersTable.day), asc(mealPlanDinnersTable.createdAt))
+	]);
+	return plans.map((plan) => ({
+		...plan,
+		dinners: dinners.filter((d) => d.planId === plan.id)
+	}));
+}
+
+/** Create a plan, or change its start day or length. */
+export async function saveMealPlan(
+	db: DrizzleClient,
+	plan: { id: string; listId: string; startDate: string; days: number; createdById: string }
+) {
+	await db
+		.insert(mealPlansTable)
+		.values({ ...plan, createdAt: new Date() })
+		.onConflictDoUpdate({
+			target: mealPlansTable.id,
+			set: { startDate: plan.startDate, days: plan.days },
+			setWhere: eq(mealPlansTable.listId, plan.listId)
+		});
+}
+
+export async function deleteMealPlan(db: DrizzleClient, listId: string, id: string) {
+	const removed = await db
+		.delete(mealPlansTable)
+		.where(and(eq(mealPlansTable.id, id), eq(mealPlansTable.listId, listId)))
+		.returning({ id: mealPlansTable.id });
+	if (removed.length === 0) return;
+	await db.delete(mealPlanDinnersTable).where(eq(mealPlanDinnersTable.planId, id));
+}
+
+export async function createMealPlanDinner(
+	db: DrizzleClient,
+	input: {
+		id: string;
+		listId: string;
+		planId: string;
+		day: number;
+		mealId: string | null;
+		title: string;
+		createdById: string;
+	}
+) {
+	const { listId, ...dinner } = input;
+	const [plans, meals] = await Promise.all([
+		db
+			.select({ id: mealPlansTable.id })
+			.from(mealPlansTable)
+			.where(and(eq(mealPlansTable.id, dinner.planId), eq(mealPlansTable.listId, listId))),
+		// Only link meals from this list. If it was deleted meanwhile, keep the title.
+		db
+			.select({ id: mealsTable.id })
+			.from(mealsTable)
+			.where(and(eq(mealsTable.id, dinner.mealId ?? ''), eq(mealsTable.listId, listId)))
+	]);
+	if (plans.length === 0) return; // deleted meanwhile, or not this list's
+	await db
+		.insert(mealPlanDinnersTable)
+		.values({ ...dinner, mealId: meals[0]?.id ?? null, createdAt: new Date() })
+		.onConflictDoNothing();
+}
+
+export async function deleteMealPlanDinner(db: DrizzleClient, listId: string, id: string) {
+	await db
+		.delete(mealPlanDinnersTable)
+		.where(
+			and(
+				eq(mealPlanDinnersTable.id, id),
+				inArray(mealPlanDinnersTable.planId, plansOfList(db, listId))
+			)
+		);
+}
+
+/** Create or update a meal, optionally linking the dinner it was created from. */
+export async function saveMeal(
+	db: DrizzleClient,
+	input: {
+		id: string;
+		listId: string;
+		name: string;
+		ingredients: string[];
+		createdById: string;
+		dinnerId: string | null;
+	}
+) {
+	const { dinnerId, ...meal } = input;
+	const saved = await db
+		.insert(mealsTable)
+		.values({ ...meal, createdAt: new Date() })
+		.onConflictDoUpdate({
+			target: mealsTable.id,
+			set: { name: meal.name, ingredients: meal.ingredients },
+			setWhere: eq(mealsTable.listId, meal.listId)
+		})
+		.returning({ id: mealsTable.id });
+	if (saved.length === 0) return;
+
+	await db
+		.update(mealPlanDinnersTable)
+		.set({ mealId: meal.id, title: meal.name })
+		.where(
+			and(
+				inArray(mealPlanDinnersTable.planId, plansOfList(db, meal.listId)),
+				or(
+					eq(mealPlanDinnersTable.mealId, meal.id),
+					dinnerId ? eq(mealPlanDinnersTable.id, dinnerId) : undefined
+				)
+			)
+		);
+}
+
+/** Dinners in past and future plans keep their title; only the link is dropped. */
+export async function deleteMeal(db: DrizzleClient, listId: string, id: string) {
+	await db
+		.update(mealPlanDinnersTable)
+		.set({ mealId: null })
+		.where(and(eq(mealPlanDinnersTable.mealId, id), inArray(mealPlanDinnersTable.planId, plansOfList(db, listId))));
+	await db.delete(mealsTable).where(and(eq(mealsTable.id, id), eq(mealsTable.listId, listId)));
 }

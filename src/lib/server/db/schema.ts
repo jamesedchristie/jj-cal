@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 // ---------------------------------------------------------------------------
 // Auth tables — managed by better-auth. Field names match better-auth's
@@ -114,7 +114,9 @@ export const listsTable = sqliteTable('list', {
 	type: text('type', { enum: LIST_TYPES }).notNull().default('todo'),
 	createdById: text('created_by_id').notNull().references(() => usersTable.id),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
-	sortOrder: integer('sort_order').notNull().default(0)
+	sortOrder: integer('sort_order').notNull().default(0),
+	// jj-cal-k3sr: item names in their remembered order — see $lib/item-order
+	itemOrder: text('item_order', { mode: 'json' }).$type<string[]>()
 });
 
 export const RECURRENCE_INTERVALS = ['daily', 'weekly', 'fortnightly', 'monthly'] as const;
@@ -137,6 +139,60 @@ export const listItemsTable = sqliteTable('list_item', {
 	// older than the interval. No new rows created; one row per recurring task.
 	recurrenceInterval: text('recurrence_interval', { enum: RECURRENCE_INTERVALS })
 });
+
+// jj-cal-gr8i: meal planning. Meals and plan entries belong to a shopping list and
+// share its permissions.
+
+export const mealsTable = sqliteTable(
+	'meal',
+	{
+		id: text('id').primaryKey(),
+		listId: text('list_id')
+			.notNull()
+			.references(() => listsTable.id, { onDelete: 'cascade' }),
+		name: text('name').notNull(),
+		// Item names, matched to the list's items with itemKey() from $lib/item-order
+		ingredients: text('ingredients', { mode: 'json' }).$type<string[]>().notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_list_idx').on(t.listId)]
+);
+
+export const mealPlansTable = sqliteTable(
+	'meal_plan',
+	{
+		id: text('id').primaryKey(),
+		listId: text('list_id')
+			.notNull()
+			.references(() => listsTable.id, { onDelete: 'cascade' }),
+		// ISO date string YYYY-MM-DD — date only, no time component
+		startDate: text('start_date').notNull(),
+		days: integer('days').notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_plan_list_idx').on(t.listId)]
+);
+
+export const mealPlanDinnersTable = sqliteTable(
+	'meal_plan_dinner',
+	{
+		id: text('id').primaryKey(),
+		planId: text('plan_id')
+			.notNull()
+			.references(() => mealPlansTable.id, { onDelete: 'cascade' }),
+		// Days after the plan's start: 0 is the first
+		day: integer('day').notNull(),
+		// null means free text ("Leftovers"), or a meal that has since been deleted
+		mealId: text('meal_id').references(() => mealsTable.id, { onDelete: 'set null' }),
+		// Always what to display. Kept in step with the meal's name while it exists.
+		title: text('title').notNull(),
+		createdById: text('created_by_id').notNull(),
+		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()
+	},
+	(t) => [index('meal_plan_dinner_plan_idx').on(t.planId)]
+);
 
 // Budgeting feature
 
