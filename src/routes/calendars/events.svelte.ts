@@ -1,4 +1,4 @@
-import type { getEventsForMonthAllCalendars } from '$lib/server/db/queries';
+import type { getEventsForMonthAllCalendars } from '#lib/server/db/queries.ts';
 
 type EventRow = Awaited<ReturnType<typeof getEventsForMonthAllCalendars>>[number];
 

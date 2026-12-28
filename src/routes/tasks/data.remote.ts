@@ -9,9 +9,9 @@ import {
 	reorderListItems,
 	setListItemCompleted,
 	updateListItemText
-} from '$lib/server/db/queries';
-import type { RecurrenceInterval } from '$lib/server/db/schema';
-import { requireItemEditor, requireListEditor } from '$lib/server/list-access';
+} from '#lib/server/db/queries.ts';
+import type { RecurrenceInterval } from '#lib/server/db/schema.ts';
+import { requireItemEditor, requireListEditor } from '#lib/server/list-access.ts';
 import * as v from 'valibot';
 
 const recurrenceField = v.pipe(

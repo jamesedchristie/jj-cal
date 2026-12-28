@@ -9,9 +9,9 @@ import {
 	getMealsForList,
 	saveMeal,
 	saveMealPlan
-} from '$lib/server/db/queries';
-import { requireListAccess, requireListEditor } from '$lib/server/list-access';
-import { sydneyToday } from '$lib/week';
+} from '#lib/server/db/queries.ts';
+import { requireListAccess, requireListEditor } from '#lib/server/list-access.ts';
+import { sydneyToday } from '#lib/week.ts';
 import * as v from 'valibot';
 import { getItems } from '../data.remote';
 import { MAX_DAYS } from './limits';
@@ -109,8 +109,7 @@ export const addToGroceries = command(
 	async ({ listId, names }) => {
 		const { db, userId } = await authorise(listId, 'edit');
 		const added = await addNamesToList(db, { listId, names, userId });
-		// getItems reads the list from the route, which a replay may not be on
-		if (getRequestEvent().params.listId === listId) void getItems().refresh();
+		void getItems(listId).refresh();
 		return { added };
 	}
 );

@@ -89,10 +89,10 @@
 
 		{#if section === 'tasks'}
 			<form
-				{...addItemToPrimaryList.enhance(async ({ form, submit }) => {
+				{...addItemToPrimaryList.enhance(async ({ element, submit }) => {
 					const ok = await submit();
 					if (ok) {
-						form.reset();
+						element.reset();
 						closeSheet();
 					} else {
 						toastService().show(new ToastMessage('Failed to add task', { type: 'error' }));
@@ -135,10 +135,10 @@
 			</form>
 		{:else if section === 'list-detail'}
 			<form
-				{...fabAddItem.enhance(async ({ form, submit }) => {
+				{...fabAddItem.enhance(async ({ element, submit }) => {
 					const ok = await submit();
 					if (ok) {
-						form.reset();
+						element.reset();
 						closeSheet();
 					} else {
 						toastService().show(new ToastMessage('Failed to add item', { type: 'error' }));

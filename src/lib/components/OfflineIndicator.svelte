@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { offlineQueue } from '$lib/offline-queue.svelte';
+	import { offlineQueue } from '#lib/offline-queue.svelte.ts';
 
 	const pending = $derived(offlineQueue.pendingCount);
 	const failures = $derived(offlineQueue.failures);

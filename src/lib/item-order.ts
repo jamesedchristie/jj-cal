@@ -7,7 +7,7 @@
  * client (optimistic placement) so both agree on where an item lands.
  */
 
-import type { ListType } from '$lib/server/db/schema';
+import type { ListType } from '#lib/server/db/schema.ts';
 
 /** Todo items are one-offs, so remembering where they sat isn't useful. */
 export function remembersOrder(type: ListType): boolean {

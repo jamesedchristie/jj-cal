@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { newList, reorderListsCmd } from './data.remote';
-	import type { ListType } from '$lib/server/db/schema';
-	import { sortable } from '$lib/sortable';
+	import type { ListType } from '#lib/server/db/schema.ts';
+	import { sortable } from '#lib/sortable.ts';
 	import { tick } from 'svelte';
 	import { createListsStore } from './lists-store.svelte';
 
@@ -12,7 +12,10 @@
 	const lists = $derived(store.lists);
 
 	let showForm = $state(false);
-	let selectedType = $state<ListType>('shopping');
+	// Its own instance, so a half-typed name is dropped when you leave the page
+	const create = newList.for('new');
+	const DEFAULT_TYPE: ListType = 'shopping';
+	const selectedType = $derived((create.fields.type.value() ?? DEFAULT_TYPE) as ListType);
 	let newListId = $state(crypto.randomUUID());
 	let reorderFormEl = $state<HTMLFormElement>();
 	let reorderIds = $state('');
@@ -63,21 +66,19 @@
 
 	{#if showForm}
 		<form
-			{...newList.enhance((ctx) => {
-				const nameInput = ctx.form.elements.namedItem('name') as HTMLInputElement | null;
-				const name = nameInput?.value.trim() ?? '';
+			{...create.enhance((ctx) => {
+				const name = ctx.fields.name.value()?.trim();
 				if (!name) return;
 				store.newListHandler({ id: newListId, name, type: selectedType })(ctx);
-				ctx.form.reset();
+				ctx.element.reset();
 				showForm = false;
-				selectedType = 'shopping';
 				newListId = crypto.randomUUID();
 			})}
 			class="new-form"
 		>
-			<input type="hidden" name="id" value={newListId} />
+			<input {...create.fields.id.as('hidden', newListId)} />
 			<input
-				{...newList.fields.name.as('text')}
+				{...create.fields.name.as('text')}
 				placeholder="List name…"
 				autocomplete="off"
 				class="name-input"
@@ -86,11 +87,7 @@
 			{#each Object.entries(typeConfig) as [type, cfg]}
 					<label class="type-option" class:selected={selectedType === type}>
 						<input
-							type="radio"
-							name="type"
-							value={type}
-							checked={selectedType === type}
-							onchange={() => (selectedType = type as ListType)}
+							{...create.fields.type.as('radio', type, type === DEFAULT_TYPE)}
 							class="sr-only"
 						/>
 						{cfg.label}
@@ -106,12 +103,10 @@
 
 	<form
 		bind:this={reorderFormEl}
-		{...reorderListsCmd.enhance((ctx) =>
-			store.reorderHandler()({ ...ctx, data: { ids: reorderIds } })
-		)}
+		{...reorderListsCmd.enhance((ctx) => store.reorderHandler(reorderIds)(ctx))}
 		style="display:none"
 	>
-		<input type="hidden" name="ids" value={reorderIds} />
+		<input {...reorderListsCmd.fields.ids.as('hidden', reorderIds)} />
 	</form>
 
 	{#if lists.length === 0 && !showForm}
@@ -131,7 +126,7 @@
 							<span class="drag-handle" aria-hidden="true">
 								<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
 							</span>
-							<a href={resolve(`/lists/${list.id}`)} class="card card--task">
+							<a href={resolve('/lists/[listId]', { listId: list.id })} class="card card--task">
 								<span class="card-icon">{@html cfg.icon}</span>
 								<span class="card-name">{list.name}</span>
 								{#if list.role !== 'owner'}
@@ -164,7 +159,7 @@
 						<span class="drag-handle" aria-hidden="true">
 							<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/></svg>
 						</span>
-						<a href={resolve(`/lists/${list.id}`)} class="card">
+						<a href={resolve('/lists/[listId]', { listId: list.id })} class="card">
 							<span class="card-icon">{@html cfg.icon}</span>
 							<span class="card-name">{list.name}</span>
 							{#if list.role !== 'owner'}

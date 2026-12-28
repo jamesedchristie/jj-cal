@@ -7,8 +7,8 @@ import {
 	getAllCalendars,
 	getEventsForMonthAllCalendars,
 	updateEventText
-} from '$lib/server/db/queries';
-import type { EventRecurrenceRule } from '$lib/server/db/schema';
+} from '#lib/server/db/queries.ts';
+import type { EventRecurrenceRule } from '#lib/server/db/schema.ts';
 import { redirect } from '@sveltejs/kit';
 import { Temporal } from 'temporal-polyfill';
 import * as v from 'valibot';
@@ -67,8 +67,8 @@ export const addEventToDate = command(
 				recurrenceRule: recurrenceRule ?? null,
 				recurrenceEndsOn: recurrenceEndsOn ?? null
 			});
-			for (const arg of requested(loadEvents, 1)) {
-				void loadEvents(arg).refresh();
+			for (const { query } of requested(loadEvents, 1)) {
+				void query.refresh();
 			}
 			return { success: true };
 		} catch (err) {
@@ -84,8 +84,8 @@ export const editEvent = command(
 		const { locals } = getRequestEvent();
 		try {
 			await updateEventText(locals.db, id, text);
-			for (const arg of requested(loadEvents, 1)) {
-				void loadEvents(arg).refresh();
+			for (const { query } of requested(loadEvents, 1)) {
+				void query.refresh();
 			}
 			return { success: true };
 		} catch (err) {
@@ -99,8 +99,8 @@ export const removeEvent = command('unchecked', async ({ id }: { id: number }) =
 	const { locals } = getRequestEvent();
 	try {
 		await deleteEvent(locals.db, id);
-		for (const arg of requested(loadEvents, 1)) {
-			void loadEvents(arg).refresh();
+		for (const { query } of requested(loadEvents, 1)) {
+			void query.refresh();
 		}
 		return { success: true };
 	} catch (err) {
@@ -121,8 +121,8 @@ export const removeFutureEvents = command(
 		const { locals } = getRequestEvent();
 		try {
 			await deleteFutureEvents(locals.db, recurrenceGroupId, fromDatetime);
-			for (const arg of requested(loadEvents, 1)) {
-				void loadEvents(arg).refresh();
+			for (const { query } of requested(loadEvents, 1)) {
+				void query.refresh();
 			}
 			return { success: true };
 		} catch (err) {
@@ -155,8 +155,8 @@ export const quickAddEventToday = command('unchecked', async ({ text }: { text: 
 			created_by_name: locals.user.name,
 			created_by_id: locals.user.id
 		});
-		for (const arg of requested(loadEvents, 1)) {
-			void loadEvents(arg).refresh();
+		for (const { query } of requested(loadEvents, 1)) {
+			void query.refresh();
 		}
 		return { success: true };
 	} catch (err) {

@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { browser } from '$app/environment';
-	import Button from '$lib/components/Button.svelte';
-	import TextInput from '$lib/components/TextInput.svelte';
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
+	import { browser } from '$app/env';
+	import Button from '#lib/components/Button.svelte';
+	import TextInput from '#lib/components/TextInput.svelte';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
 	import type { LayoutData } from '../$types';
 	import { updateProfile } from './data.remote';
 
@@ -26,8 +26,12 @@
 
 	// untrack: we intentionally capture the initial profile values to seed the form.
 	const { displayName: savedDisplayName, colour: savedColour } = untrack(() => data.user) ?? {};
-	let displayName = $state(savedDisplayName ?? '');
-	let colour = $state(savedColour ?? 'family-6');
+	// Its own instance, so unsaved edits are dropped when you leave the page
+	const profile = $derived(updateProfile.for('profile'));
+	const initialDisplayName = savedDisplayName ?? '';
+	const initialColour = savedColour ?? 'family-6';
+	const displayName = $derived(profile.fields.displayName.value() ?? initialDisplayName);
+	const colour = $derived(profile.fields.colour.value() ?? initialColour);
 	let largeText = $state(browser ? localStorage.getItem('largeText') === 'true' : false);
 
 	$effect(() => {
@@ -54,7 +58,7 @@
 	</div>
 
 	<form
-		{...updateProfile.enhance(async ({ submit }) => {
+		{...profile.enhance(async ({ submit }) => {
 			await submit();
 		})}
 		class="profile-form"
@@ -63,9 +67,8 @@
 			<label for="displayName">Display name</label>
 			<TextInput
 				id="displayName"
-				{...updateProfile.fields.displayName.as('text')}
+				{...profile.fields.displayName.as('text', initialDisplayName)}
 				placeholder={data.user?.name ?? 'Your name'}
-				bind:value={displayName}
 			/>
 			<p class="hint">How your name appears to other family members.</p>
 		</div>
@@ -75,10 +78,7 @@
 			<div class="colour-grid">
 				{#each COLOURS as c (c.id)}
 					<label class="colour-option" title={c.label}>
-						<input
-							{...updateProfile.fields.colour.as('radio', c.id)}
-							bind:group={colour}
-						/>
+						<input {...profile.fields.colour.as('radio', c.id, c.id === initialColour)} />
 						<span
 							class="swatch"
 							class:selected={colour === c.id}

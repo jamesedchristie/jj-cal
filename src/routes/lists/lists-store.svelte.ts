@@ -1,34 +1,32 @@
-import type { RemoteQueryUpdate } from '@sveltejs/kit';
-import { encodeForm, offlineQueue } from '$lib/offline-queue.svelte';
+import { encodeForm, offlineQueue, type FormSubmission } from '#lib/offline-queue.svelte.ts';
 import { getLists } from './data.remote';
 
 type List = Awaited<ReturnType<typeof getLists>>[number];
 
-type EnhanceSubmit = () => Promise<boolean> & {
-	updates: (...updates: RemoteQueryUpdate[]) => Promise<boolean>;
-};
-type EnhanceArgs = { form: HTMLFormElement; submit: EnhanceSubmit };
-
 type NewListInput = { id: string; name: string; type: List['type'] };
 
 export function createListsStore() {
+	// Held for as long as the store lives: SvelteKit drops a query once nothing
+	// references it, and reading `getX().current` in a $derived isn't a reference.
+	const listsQuery = getLists();
+
 	const offlineReleases = new Set<() => void>();
 
 	$effect(() =>
 		offlineQueue.onDrained(() => {
-			void getLists().refresh();
+			void listsQuery.refresh();
 			for (const release of offlineReleases) release();
 			offlineReleases.clear();
 		})
 	);
 
-	const lists = $derived<List[]>(getLists().current ?? []);
+	const lists = $derived<List[]>(listsQuery.current ?? []);
 	const taskLists = $derived(lists.filter((l) => l.type === 'todo'));
 	const otherLists = $derived(lists.filter((l) => l.type !== 'todo'));
 
-	function dispatch({ form, submit }: EnhanceArgs, override: () => void) {
+	function dispatch({ element, submit }: FormSubmission, override: () => void) {
 		if (!offlineQueue.online) {
-			offlineQueue.enqueue(form.action, encodeForm(form));
+			offlineQueue.enqueue(element.action, encodeForm(element));
 			offlineReleases.add(override);
 			return;
 		}
@@ -47,7 +45,7 @@ export function createListsStore() {
 		},
 
 		newListHandler(input: NewListInput) {
-			return (ctx: EnhanceArgs) => {
+			return (ctx: FormSubmission) => {
 				const optimistic: List = {
 					id: input.id,
 					name: input.name,
@@ -58,7 +56,7 @@ export function createListsStore() {
 					createdAt: new Date(),
 					createdById: ''
 				} as List;
-				const override = getLists().withOverride((items) => [
+				const override = listsQuery.withOverride((items) => [
 					...items.filter((l) => l.id !== optimistic.id),
 					optimistic
 				]);
@@ -66,11 +64,11 @@ export function createListsStore() {
 			};
 		},
 
-		reorderHandler() {
-			return (ctx: EnhanceArgs & { data: { ids: string } }) => {
-				const ids = ctx.data.ids.split(',');
+		reorderHandler(orderedIds: string) {
+			return (ctx: FormSubmission) => {
+				const ids = orderedIds.split(',');
 				const rank = new Map(ids.map((id, idx) => [id, idx]));
-				const override = getLists().withOverride((items) =>
+				const override = listsQuery.withOverride((items) =>
 					[...items].sort((a, b) => {
 						const ra = rank.get(a.id);
 						const rb = rank.get(b.id);

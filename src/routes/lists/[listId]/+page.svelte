@@ -1,11 +1,15 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
-	import { remembersOrder } from '$lib/item-order';
-	import { INTERVAL_LABELS, RECURRENCE_INTERVALS, type RecurrenceInterval } from '$lib/recurrence';
-	import { sortable } from '$lib/sortable';
+	import { getToastService, ToastMessage } from '#lib/components/toast/toastService.svelte.ts';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
+	import { remembersOrder } from '#lib/item-order.ts';
+	import {
+		INTERVAL_LABELS,
+		RECURRENCE_INTERVALS,
+		type RecurrenceInterval
+	} from '#lib/recurrence.ts';
+	import { sortable } from '#lib/sortable.ts';
 	import { tick } from 'svelte';
 	import {
 		addItem,
@@ -22,7 +26,7 @@
 
 	const toastService = getToastService();
 
-	const list = $derived(await getList());
+	const list = $derived(await getList(page.params.listId!));
 	const users = $derived(await getUsers());
 
 	const store = createListStore(page.params.listId!);
@@ -40,7 +44,10 @@
 	let textInputEl = $state<HTMLInputElement | undefined>();
 	let listEl = $state<HTMLUListElement | undefined>();
 	let addFormEl = $state<HTMLFormElement | undefined>();
-	let inputText = $state('');
+	// Keyed by list, so a half-typed item or name doesn't follow you to the next list
+	const add = $derived(addItem.for(list.id));
+	const rename = $derived(renameList.for(list.id));
+	const inputText = $derived(add.fields.text.value() ?? '');
 	// Regenerated after each add so the server receives the same id the optimistic
 	// override applies, keeping the upsert idempotent across refresh.
 	let newItemId = $state(crypto.randomUUID());
@@ -122,17 +129,17 @@
 		</a>
 		{#if editingListName && canEdit}
 			<form
-				{...renameList.enhance(async ({ form, submit }) => {
+				{...rename.enhance(async ({ submit }) => {
 					const ok = await submit();
 					if (ok) editingListName = false;
 					else toastService().show(new ToastMessage('Failed to rename list', { type: 'error' }));
 				})}
 				class="rename-form"
 			>
+				<input {...rename.fields.list_id.as('hidden', list.id)} />
 				<input
 					bind:this={listNameInputEl}
-					{...renameList.fields.name.as('text')}
-					value={list.name}
+					{...rename.fields.name.as('text', list.name)}
 					class="rename-input"
 					autocapitalize="sentences"
 					onkeydown={(e) => {
@@ -169,7 +176,7 @@
 			</h1>
 		{/if}
 		{#if list.type === 'shopping' && !sorting}
-			<a href={resolve(`/lists/${list.id}/meals`)} class="meals-link">Dinners</a>
+			<a href={resolve('/lists/[listId]/meals', { listId: list.id })} class="meals-link">Dinners</a>
 		{/if}
 		{#if sorting}
 			<button type="button" class="done-btn" onclick={() => (sorting = false)}>Done</button>
@@ -199,7 +206,11 @@
 			</button>
 		{/if}
 		{#if list.role === 'owner' && !sorting}
-			<a href={resolve(`/lists/${list.id}/share`)} class="share-link" aria-label="Manage sharing">
+			<a
+				href={resolve('/lists/[listId]/share', { listId: list.id })}
+				class="share-link"
+				aria-label="Manage sharing"
+			>
 				<svg
 					xmlns="http://www.w3.org/2000/svg"
 					viewBox="0 0 24 24"
@@ -290,7 +301,7 @@
 						{@const edit = editItem.for(item.id)}
 						<form
 							{...edit.enhance((ctx) => {
-								const newText = (new FormData(ctx.form).get('text') as string | null)?.trim() ?? '';
+								const newText = ctx.fields.text.value()?.trim();
 								editingId = null;
 								if (!newText || newText === item.text) return;
 								store.editHandler(item.id, newText)(ctx);
@@ -301,8 +312,7 @@
 							<input {...edit.fields.list_id.as('hidden', list.id)} />
 							<input
 								bind:this={editInputEl}
-								{...edit.fields.text.as('text')}
-								value={item.text}
+								{...edit.fields.text.as('text', item.text)}
 								class="text-edit"
 								autocapitalize="sentences"
 								onkeydown={(e) => {
@@ -504,32 +514,30 @@
 	{#if canEdit}
 		<form
 			bind:this={reorderFormEl}
-			{...reorderItems.enhance(store.reorderHandler())}
+			{...reorderItems.enhance((ctx) => store.reorderHandler(reorderIds)(ctx))}
 			style="display:none"
 		>
 			<input {...reorderItems.fields.list_id.as('hidden', list.id)} />
-			<input type="hidden" name="ids" value={reorderIds} />
+			<input {...reorderItems.fields.ids.as('hidden', reorderIds)} />
 		</form>
 
 		<form
 			bind:this={addFormEl}
-			{...addItem.enhance(async (ctx) => {
-				const fd = new FormData(ctx.form);
-				const text = ((fd.get('text') as string | null) ?? '').trim();
+			{...add.enhance(async (ctx) => {
+				const text = inputText.trim();
 				if (!text) return;
 				store.addHandler({
 					id: newItemId,
 					text,
-					dueDate: (fd.get('due_date') as string | null) || null,
-					assignedToId: (fd.get('assigned_to_id') as string | null) || null,
-					recurrenceInterval: ((fd.get('recurrence_interval') as string | null) ||
-						null) as RecurrenceInterval | null
+					// These inputs only exist while the extra options are open
+					dueDate: (showMeta && ctx.fields.due_date.value()) || null,
+					assignedToId: showMeta ? selectedAssigneeId : null,
+					recurrenceInterval: (showMeta && selectedRecurrence) || null
 				})(ctx);
 				const addedId = newItemId;
 				justAddedId = addedId;
 				newItemId = crypto.randomUUID();
-				ctx.form.reset();
-				inputText = '';
+				ctx.element.reset();
 				selectedAssigneeId = null;
 				selectedRecurrence = '';
 				showMeta = false;
@@ -544,13 +552,12 @@
 			class="add-form"
 			hidden={sorting}
 		>
-			<input {...addItem.fields.list_id.as('hidden', list.id)} />
-			<input type="hidden" name="id" value={newItemId} />
+			<input {...add.fields.list_id.as('hidden', list.id)} />
+			<input {...add.fields.id.as('hidden', newItemId)} />
 			<div class="add-row">
 				<input
 					bind:this={textInputEl}
-					bind:value={inputText}
-					{...addItem.fields.text.as('text')}
+					{...add.fields.text.as('text')}
 					placeholder="Add an item…"
 					autocomplete="off"
 					autocapitalize="sentences"
@@ -608,7 +615,7 @@
 								class="suggestion"
 								onmousedown={(e) => {
 									e.preventDefault();
-									inputText = s;
+									add.fields.text.set(s);
 									tick().then(() => addFormEl?.requestSubmit());
 								}}>{s}</button
 							>
@@ -621,7 +628,7 @@
 				{#if users.length > 0}
 					<div class="add-meta add-assignee">
 						{#if selectedAssigneeId}
-							<input {...addItem.fields.assigned_to_id.as('hidden', selectedAssigneeId)} />
+							<input {...add.fields.assigned_to_id.as('hidden', selectedAssigneeId)} />
 						{/if}
 						<span class="meta-label">Assign to</span>
 						<div class="assignee-row">
@@ -665,14 +672,14 @@
 								<line x1="8" y1="2" x2="8" y2="6" />
 								<line x1="3" y1="10" x2="21" y2="10" />
 							</svg>
-							<input {...addItem.fields.due_date.as('date')} />
+							<input {...add.fields.due_date.as('date')} />
 						</label>
 					</div>
 				{/if}
 
 				<div class="add-meta add-recurrence">
 					{#if selectedRecurrence}
-						<input {...addItem.fields.recurrence_interval.as('hidden', selectedRecurrence)} />
+						<input {...add.fields.recurrence_interval.as('hidden', selectedRecurrence)} />
 					{/if}
 					<span class="meta-label">Repeat</span>
 					<div class="recurrence-row">

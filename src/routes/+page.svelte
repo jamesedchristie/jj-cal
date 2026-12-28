@@ -1,6 +1,6 @@
 <script lang="ts">
-	import Button from '$lib/components/Button.svelte';
-	import TextInput from '$lib/components/TextInput.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import TextInput from '#lib/components/TextInput.svelte';
 
 	// TODO (jj-cal-ruw8): wire up better-auth sign-in.
 	// POST { username, password } as JSON to /api/auth/sign-in/username.

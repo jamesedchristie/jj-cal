@@ -1,28 +1,43 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
-	import { enqueueOrSubmit } from '$lib/offline-queue.svelte';
-	import { addShare, getList, getShareableUsers, getShares, removeShare, updateShare } from './data.remote';
-	import type { Permission } from '$lib/server/db/schema';
-	import { getToastService, ToastMessage } from '$lib/components/toast/toastService.svelte';
+	import { page } from '$app/state';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
+	import { enqueueOrSubmit, offlineEnhance } from '#lib/offline-queue.svelte.ts';
+	import { getList } from '../data.remote';
+	import { addShare, getShareableUsers, getShares, removeShare, updateShare } from './data.remote';
+	import { getToastService, ToastMessage } from '#lib/components/toast/toastService.svelte.ts';
 
 	const toastService = getToastService();
 
-	const list = $derived(await getList());
-	const shares = $derived(await getShares());
-	const shareable = $derived(await getShareableUsers());
+	const list = $derived(await getList(page.params.listId!));
+	const shares = $derived(await getShares(list.id));
+	const shareable = $derived(await getShareableUsers(list.id));
 
 	const isOwner = $derived(list.role === 'owner');
 
-	let selectedUserId = $state<string | null>(null);
-	let selectedPermission = $state<Permission>('editor');
+	const add = $derived(addShare.for(list.id));
+	const selectedUserId = $derived(add.fields.user_id.value());
+	const selectedPermission = $derived(add.fields.permission.value() ?? 'editor');
 </script>
 
 <div class="page">
 	<div class="page-header">
-		<a href={resolve(`/lists/${list.id}`)} class="back-link" aria-label="Back to list">
-			<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-				<polyline points="15 18 9 12 15 6"/>
+		<a
+			href={resolve('/lists/[listId]', { listId: list.id })}
+			class="back-link"
+			aria-label="Back to list"
+		>
+			<svg
+				xmlns="http://www.w3.org/2000/svg"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<polyline points="15 18 9 12 15 6" />
 			</svg>
 		</a>
 		<div class="header-text">
@@ -52,10 +67,8 @@
 			{#each shares as share (share.shareId)}
 				{@const toggleFor = updateShare.for(share.shareId)}
 				{@const delFor = removeShare.for(share.shareId)}
-				{@const toggle = toggleFor.enhance(({ form, submit }) =>
-					enqueueOrSubmit(form, submit)
-				)}
-				{@const del = delFor.enhance(({ form, submit }) => enqueueOrSubmit(form, submit))}
+				{@const toggle = toggleFor.enhance(offlineEnhance)}
+				{@const del = delFor.enhance(offlineEnhance)}
 				<li class="member-row">
 					<div class="member-info">
 						<UserAvatar
@@ -70,19 +83,21 @@
 					<div class="member-actions">
 						{#if isOwner}
 							<form {...toggle}>
+								<input {...toggleFor.fields.list_id.as('hidden', list.id)} />
 								<input {...toggleFor.fields.share_id.as('hidden', share.shareId)} />
 								<select
-									name="permission"
+									{...toggleFor.fields.permission.as('select', share.permission)}
 									onchange={(e) => {
 										(e.currentTarget.closest('form') as HTMLFormElement).requestSubmit();
 									}}
 									class="perm-select"
 								>
-									<option value="viewer" selected={share.permission === 'viewer'}>Viewer</option>
-									<option value="editor" selected={share.permission === 'editor'}>Editor</option>
+									<option value="viewer">Viewer</option>
+									<option value="editor">Editor</option>
 								</select>
 							</form>
 							<form {...del}>
+								<input {...delFor.fields.list_id.as('hidden', list.id)} />
 								<input {...delFor.fields.share_id.as('hidden', share.shareId)} />
 								<button type="submit" class="remove-btn" aria-label="Remove access">
 									<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -109,29 +124,21 @@
 			<h2 class="section-heading">Add person</h2>
 
 			<form
-				{...addShare.enhance(async ({ form, submit }) => {
-					const ok = await enqueueOrSubmit(form, submit);
+				{...add.enhance(async ({ element, submit }) => {
+					const ok = await enqueueOrSubmit({ element, submit });
 					if (ok) {
-						form.reset();
-						selectedUserId = null;
-						selectedPermission = 'editor';
+						element.reset();
 					} else {
 						toastService().show(new ToastMessage('Failed to add person', { type: 'error' }));
 					}
 				})}
 				class="add-form"
 			>
+				<input {...add.fields.list_id.as('hidden', list.id)} />
 				<div class="user-picker">
 					{#each shareable as u (u.id)}
 						<label class="user-option" class:selected={selectedUserId === u.id}>
-							<input
-								type="radio"
-								name="user_id"
-								value={u.id}
-								checked={selectedUserId === u.id}
-								onchange={() => (selectedUserId = u.id)}
-								class="sr-only"
-							/>
+							<input {...add.fields.user_id.as('radio', u.id)} class="sr-only" />
 							<UserAvatar name={u.name} displayName={u.displayName} colour={u.colour} size="sm" />
 							<span>{u.displayName ?? u.name}</span>
 						</label>
@@ -140,26 +147,12 @@
 
 				<div class="perm-picker">
 					<label class="perm-option" class:selected={selectedPermission === 'editor'}>
-						<input
-							type="radio"
-							name="permission"
-							value="editor"
-							checked={selectedPermission === 'editor'}
-							onchange={() => (selectedPermission = 'editor')}
-							class="sr-only"
-						/>
+						<input {...add.fields.permission.as('radio', 'editor', true)} class="sr-only" />
 						<strong>Editor</strong>
 						<span>Can add, check off, and delete items</span>
 					</label>
 					<label class="perm-option" class:selected={selectedPermission === 'viewer'}>
-						<input
-							type="radio"
-							name="permission"
-							value="viewer"
-							checked={selectedPermission === 'viewer'}
-							onchange={() => (selectedPermission = 'viewer')}
-							class="sr-only"
-						/>
+						<input {...add.fields.permission.as('radio', 'viewer')} class="sr-only" />
 						<strong>Viewer</strong>
 						<span>Can see items but not change them</span>
 					</label>

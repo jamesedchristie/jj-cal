@@ -1,3 +1,5 @@
+import type { RemoteQueryUpdate } from '$app/server';
+
 const STORAGE_KEY = 'jj-cal-write-queue';
 const FAILURES_KEY = 'jj-cal-write-failures';
 const MAX_NETWORK_ATTEMPTS = 5;
@@ -179,17 +181,31 @@ export function encodeForm(form: HTMLFormElement): string {
 }
 
 /**
+ * The parts of a remote form's `enhance` argument that stores rely on. `submit`
+ * returns a promise with a chainable `.updates()`, which ties a query override's
+ * lifetime to the submission.
+ */
+export type FormSubmission = {
+	readonly element: HTMLFormElement;
+	submit: () => Promise<boolean> & {
+		updates: (...updates: RemoteQueryUpdate[]) => Promise<boolean>;
+	};
+};
+
+/**
  * Minimal wrapper for form.enhance callbacks on pages that don't need optimistic
  * overrides — just queues the write when offline so it's not silently lost.
  * Returns a promise resolving to `ok` (true if queued or server accepted).
  */
-export async function enqueueOrSubmit(
-	form: HTMLFormElement,
-	submit: () => Promise<boolean>
-): Promise<boolean> {
+export async function enqueueOrSubmit({ element, submit }: FormSubmission): Promise<boolean> {
 	if (!offlineQueue.online) {
-		offlineQueue.enqueue(form.action, encodeForm(form));
+		offlineQueue.enqueue(element.action, encodeForm(element));
 		return true;
 	}
 	return submit();
+}
+
+/** `enqueueOrSubmit` in the shape `form.enhance` expects: `form.enhance(offlineEnhance)`. */
+export async function offlineEnhance(submission: FormSubmission): Promise<void> {
+	await enqueueOrSubmit(submission);
 }

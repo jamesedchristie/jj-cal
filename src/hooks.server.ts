@@ -1,14 +1,16 @@
-import { building } from '$app/environment';
-import { env } from '$env/dynamic/private';
-import { createAuth } from '$lib/server/auth';
-import { getDb } from '$lib/server/db';
-import { maybeSeedAdmin } from '$lib/server/seed';
-import { redirect, type Handle } from '@sveltejs/kit';
+import { building } from '$app/env';
+import { DATABASE_URL, SEED_ADMIN_PASSWORD, SEED_ADMIN_USERNAME } from '$app/env/private';
+import { createAuth } from '#lib/server/auth.ts';
+import { getDb } from '#lib/server/db/index.ts';
+import { maybeSeedAdmin } from '#lib/server/seed.ts';
+import { redirect } from '@sveltejs/kit';
+import type { Handle } from '@sveltejs/kit/hooks';
 import { svelteKitHandler } from 'better-auth/svelte-kit';
+import { env } from 'cloudflare:workers';
 
 export const handle: Handle = async ({ event, resolve }) => {
 	try {
-		event.locals.db = getDb(event.platform?.env?.DB, env.DATABASE_URL);
+		event.locals.db = getDb(env.DB, DATABASE_URL);
 	} catch (e) {
 		console.error('[hook] getDb failed:', e);
 		throw e;
@@ -19,8 +21,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// The check is cheap (COUNT query) and short-circuits once users exist.
 	try {
 		await maybeSeedAdmin(event.locals.db, auth, {
-			SEED_ADMIN_USERNAME: env.SEED_ADMIN_USERNAME,
-			SEED_ADMIN_PASSWORD: env.SEED_ADMIN_PASSWORD
+			SEED_ADMIN_USERNAME,
+			SEED_ADMIN_PASSWORD
 		});
 	} catch (e) {
 		console.error('[hook] maybeSeedAdmin failed:', e);

@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import favicon from '$lib/assets/favicon.svg';
-	import { authClient } from '$lib/auth-client';
-	import BottomNav from '$lib/components/BottomNav.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import FAB from '$lib/components/FAB.svelte';
-	import OfflineIndicator from '$lib/components/OfflineIndicator.svelte';
-	import Toast from '$lib/components/toast/Toast.svelte';
-	import { setToastService, ToastService } from '$lib/components/toast/toastService.svelte';
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
+	import favicon from '#lib/assets/favicon.svg';
+	import { authClient } from '#lib/auth-client.ts';
+	import BottomNav from '#lib/components/BottomNav.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import FAB from '#lib/components/FAB.svelte';
+	import OfflineIndicator from '#lib/components/OfflineIndicator.svelte';
+	import Toast from '#lib/components/toast/Toast.svelte';
+	import { setToastService, ToastService } from '#lib/components/toast/toastService.svelte.ts';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
 	import type { Snippet } from 'svelte';
 	import { onMount } from 'svelte';
 	import { pwaInfo } from 'virtual:pwa-info';

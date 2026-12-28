@@ -1,6 +1,6 @@
-import type { RemoteQueryOverride } from '@sveltejs/kit';
-import { offlineQueue } from '$lib/offline-queue.svelte';
-import type { EventRecurrenceRule } from '$lib/server/db/schema';
+import type { RemoteQueryOverride } from '$app/server';
+import { offlineQueue } from '#lib/offline-queue.svelte.ts';
+import type { EventRecurrenceRule } from '#lib/server/db/schema.ts';
 import {
 	addEventToDate,
 	editEvent,

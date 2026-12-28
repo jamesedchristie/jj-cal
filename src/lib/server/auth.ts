@@ -7,6 +7,7 @@
  * createAuth() accepts a Drizzle client so it works in both Workers (D1) and
  * local dev (libSQL). Call it once per request from hooks.server.ts.
  */
+import { dev } from '$app/env';
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { username } from 'better-auth/plugins';
@@ -14,8 +15,20 @@ import type { DrizzleClient } from './db';
 import { accountsTable, sessionsTable, usersTable, verificationsTable } from './db/schema';
 
 export function createAuth(db: DrizzleClient) {
+	// better-auth falls back to a publicly known secret, which would let anyone forge a login
+	if (!dev && !process.env.AUTH_SECRET) throw new Error('AUTH_SECRET is not set');
+
 	return betterAuth({
 		secret: process.env.AUTH_SECRET,
+
+		// On by default only when NODE_ENV is "production" at runtime, and nothing sets
+		// that on Cloudflare.
+		rateLimit: { enabled: !dev },
+		advanced: {
+			// Set by Cloudflare and can't be faked. Without a trusted IP, everyone
+			// shares one rate limit.
+			ipAddress: { ipAddressHeaders: ['cf-connecting-ip'] }
+		},
 
 		database: drizzleAdapter(db, {
 			provider: 'sqlite',

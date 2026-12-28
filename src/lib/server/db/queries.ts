@@ -1,5 +1,5 @@
-import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
-import { isEffectivelyComplete } from '$lib/recurrence';
+import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '#lib/item-order.ts';
+import { isEffectivelyComplete } from '#lib/recurrence.ts';
 import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { Temporal } from 'temporal-polyfill';
 import { type DrizzleClient } from '.';

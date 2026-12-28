@@ -1,7 +1,11 @@
 <script lang="ts">
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
-	import { INTERVAL_LABELS, RECURRENCE_INTERVALS } from '$lib/recurrence';
-	import { sortable } from '$lib/sortable';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
+	import {
+		INTERVAL_LABELS,
+		RECURRENCE_INTERVALS,
+		type RecurrenceInterval
+	} from '#lib/recurrence.ts';
+	import { sortable } from '#lib/sortable.ts';
 	import { tick } from 'svelte';
 	import {
 		addItem,
@@ -39,7 +43,9 @@
 	);
 
 	let selectedAssigneeId = $state<string | null>(null);
-	let selectedRecurrence = $state('');
+	// Its own instance, so a half-typed task is dropped when you leave the page
+	const add = addItem.for('new');
+	let selectedRecurrence = $state<RecurrenceInterval | ''>('');
 	let showMeta = $state(false);
 	let textInputEl = $state<HTMLInputElement | undefined>();
 	let listEl = $state<HTMLUListElement | undefined>();
@@ -96,12 +102,10 @@
 
 	<form
 		bind:this={reorderFormEl}
-		{...reorderItems.enhance((ctx) =>
-			store.reorderHandler()({ ...ctx, data: { ids: reorderIds } })
-		)}
+		{...reorderItems.enhance((ctx) => store.reorderHandler(reorderIds)(ctx))}
 		style="display:none"
 	>
-		<input type="hidden" name="ids" value={reorderIds} />
+		<input {...reorderItems.fields.ids.as('hidden', reorderIds)} />
 	</form>
 
 	<div class="scroll-area">
@@ -151,8 +155,7 @@
 						{@const edit = editItem.for(item.id)}
 						<form
 							{...edit.enhance((ctx) => {
-								const input = ctx.form.elements.namedItem('text') as HTMLInputElement | null;
-								const newText = input?.value.trim() ?? '';
+								const newText = ctx.fields.text.value()?.trim();
 								if (!newText || newText === item.text) {
 									editingId = null;
 									return;
@@ -165,8 +168,7 @@
 							<input {...edit.fields.id.as('hidden', item.id)} />
 							<input
 								bind:this={editInputEl}
-								{...edit.fields.text.as('text')}
-								value={item.text}
+								{...edit.fields.text.as('text', item.text)}
 								class="text-edit"
 								autocapitalize="sentences"
 								onkeydown={(e) => {
@@ -373,21 +375,20 @@
 	</div>
 
 	<form
-		{...addItem.enhance((ctx) => {
-			const textInput = ctx.form.elements.namedItem('text') as HTMLInputElement | null;
-			const dueInput = ctx.form.elements.namedItem('due_date') as HTMLInputElement | null;
-			const text = textInput?.value.trim() ?? '';
+		{...add.enhance((ctx) => {
+			const text = ctx.fields.text.value()?.trim();
 			if (!text) return;
 			store.addHandler({
 				id: newItemId,
 				listId: effectiveListId,
 				listName: effectiveListName,
 				text,
-				dueDate: dueInput?.value || null,
-				assignedToId: selectedAssigneeId,
-				recurrenceInterval: (selectedRecurrence || null) as any
+				// These inputs only exist while the extra options are open
+				dueDate: (showMeta && ctx.fields.due_date.value()) || null,
+				assignedToId: showMeta ? selectedAssigneeId : null,
+				recurrenceInterval: (showMeta && selectedRecurrence) || null
 			})(ctx);
-			ctx.form.reset();
+			ctx.element.reset();
 			selectedAssigneeId = null;
 			selectedRecurrence = '';
 			showMeta = false;
@@ -401,12 +402,12 @@
 		})}
 		class="add-form"
 	>
-		<input type="hidden" name="id" value={newItemId} />
-		<input {...addItem.fields.list_id.as('hidden', effectiveListId)} />
+		<input {...add.fields.id.as('hidden', newItemId)} />
+		<input {...add.fields.list_id.as('hidden', effectiveListId)} />
 		<div class="add-row">
 			<input
 				bind:this={textInputEl}
-				{...addItem.fields.text.as('text')}
+				{...add.fields.text.as('text')}
 				placeholder="Add a task…"
 				autocomplete="off"
 				autocapitalize="sentences"
@@ -473,7 +474,7 @@
 			{#if users.length > 0}
 				<div class="add-meta add-assignee">
 					{#if selectedAssigneeId}
-						<input {...addItem.fields.assigned_to_id.as('hidden', selectedAssigneeId)} />
+						<input {...add.fields.assigned_to_id.as('hidden', selectedAssigneeId)} />
 					{/if}
 					<span class="meta-label">Assign</span>
 					<div class="assignee-row">
@@ -511,13 +512,13 @@
 						<line x1="8" y1="2" x2="8" y2="6" />
 						<line x1="3" y1="10" x2="21" y2="10" />
 					</svg>
-					<input {...addItem.fields.due_date.as('date')} />
+					<input {...add.fields.due_date.as('date')} />
 				</label>
 			</div>
 
 			<div class="add-meta add-recurrence">
 				{#if selectedRecurrence}
-					<input {...addItem.fields.recurrence_interval.as('hidden', selectedRecurrence)} />
+					<input {...add.fields.recurrence_interval.as('hidden', selectedRecurrence)} />
 				{/if}
 				<span class="meta-label">Repeat</span>
 				<div class="recurrence-row">

@@ -120,7 +120,7 @@ export const listsTable = sqliteTable('list', {
 	createdById: text('created_by_id').notNull().references(() => usersTable.id),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 	sortOrder: integer('sort_order').notNull().default(0),
-	// jj-cal-k3sr: item names in their remembered order — see $lib/item-order
+	// jj-cal-k3sr: item names in their remembered order — see #lib/item-order
 	itemOrder: text('item_order', { mode: 'json' }).$type<string[]>()
 });
 
@@ -156,7 +156,7 @@ export const mealsTable = sqliteTable(
 			.notNull()
 			.references(() => listsTable.id, { onDelete: 'cascade' }),
 		name: text('name').notNull(),
-		// Item names, matched to the list's items with itemKey() from $lib/item-order
+		// Item names, matched to the list's items with itemKey() from #lib/item-order
 		ingredients: text('ingredients', { mode: 'json' }).$type<string[]>().notNull(),
 		createdById: text('created_by_id').notNull(),
 		createdAt: integer('created_at', { mode: 'timestamp' }).notNull()

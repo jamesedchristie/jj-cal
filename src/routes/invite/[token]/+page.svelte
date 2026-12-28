@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import Button from '$lib/components/Button.svelte';
-	import TextInput from '$lib/components/TextInput.svelte';
-	import UserAvatar from '$lib/components/UserAvatar.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import TextInput from '#lib/components/TextInput.svelte';
+	import UserAvatar from '#lib/components/UserAvatar.svelte';
 
 	const COLOURS = [
 		{ id: 'family-1', label: 'Red' },

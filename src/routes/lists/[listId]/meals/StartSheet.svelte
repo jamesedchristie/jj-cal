@@ -1,7 +1,7 @@
 <script lang="ts">
-	import BottomSheet from '$lib/components/BottomSheet.svelte';
-	import Button from '$lib/components/Button.svelte';
-	import { addDays, formatDate } from '$lib/week';
+	import BottomSheet from '#lib/components/BottomSheet.svelte';
+	import Button from '#lib/components/Button.svelte';
+	import { addDays, formatDate } from '#lib/week.ts';
 
 	interface Props {
 		/** The plan's current start day, or null for a new plan. */
