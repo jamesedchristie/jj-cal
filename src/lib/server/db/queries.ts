@@ -1,6 +1,7 @@
 import { itemKey, learnOrder, rememberedIndex, remembersOrder } from '$lib/item-order';
 import { isEffectivelyComplete } from '$lib/recurrence';
 import { and, asc, count, desc, eq, gte, gt, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import { Temporal } from 'temporal-polyfill';
 import { type DrizzleClient } from '.';
 import {
 	budgetItemsTable,
@@ -96,31 +97,34 @@ export async function getCalendarBySlug(db: DrizzleClient, slug: string) {
 	return calendar[0] ?? null;
 }
 
-/** Advance a timestamp by one recurrence interval. */
-function advanceByRule(datetime: number, rule: EventRecurrenceRule): number {
-	const d = new Date(datetime);
-	switch (rule) {
-		case 'daily':       d.setDate(d.getDate() + 1);         break;
-		case 'weekly':      d.setDate(d.getDate() + 7);         break;
-		case 'fortnightly': d.setDate(d.getDate() + 14);        break;
-		case 'monthly':     d.setMonth(d.getMonth() + 1);       break;
-		case 'yearly':      d.setFullYear(d.getFullYear() + 1); break;
-	}
-	return d.getTime();
-}
+const RECURRENCE_STEP: Record<EventRecurrenceRule, Temporal.DurationLike> = {
+	daily: { days: 1 },
+	weekly: { weeks: 1 },
+	fortnightly: { weeks: 2 },
+	monthly: { months: 1 },
+	yearly: { years: 1 }
+};
 
-/** Generate all occurrence timestamps from baseTime up to (and including) endsOnMs. */
+/**
+ * Generate all occurrence timestamps from baseTime up to (and including) endsOnMs.
+ * Steps in Sydney time so occurrences stay on the same day across daylight saving.
+ */
 function generateAllOccurrences(
 	baseTime: number,
 	rule: EventRecurrenceRule,
 	endsOnMs: number
 ): number[] {
 	const MAX_OCCURRENCES = 500;
+	const base = Temporal.Instant.fromEpochMilliseconds(baseTime).toZonedDateTimeISO(
+		'Australia/Sydney'
+	);
+	const [unit, step] = Object.entries(RECURRENCE_STEP[rule])[0];
 	const occurrences: number[] = [];
-	let t = baseTime;
-	while (t <= endsOnMs && occurrences.length < MAX_OCCURRENCES) {
+	for (let i = 0; i < MAX_OCCURRENCES; i++) {
+		// Always from the base, so monthly from the 31st doesn't drift to the 28th.
+		const t = base.add({ [unit]: step * i }).epochMilliseconds;
+		if (t > endsOnMs) break;
 		occurrences.push(t);
-		t = advanceByRule(t, rule);
 	}
 	return occurrences;
 }
@@ -159,19 +163,30 @@ export async function createEvent(
 	if (occurrences.length === 0) return [];
 
 	const recurrenceGroupId = crypto.randomUUID();
-	const rows = await db
-		.insert(eventsTable)
-		.values(occurrences.map((dt) => ({
-			calendar_id: calendarId,
-			calendar_slug: calendarSlug,
-			datetime: dt,
-			text,
-			created_by_name,
-			created_by_id,
-			recurrenceGroupId
-		})))
-		.returning();
-	return rows;
+	const values = occurrences.map((dt) => ({
+		calendar_id: calendarId,
+		calendar_slug: calendarSlug,
+		datetime: dt,
+		text,
+		created_by_name,
+		created_by_id,
+		recurrenceGroupId
+	}));
+
+	// D1 allows 100 bound parameters per statement, so insert in chunks. Batched so
+	// a series is saved in full or not at all.
+	const ROWS_PER_INSERT = Math.floor(100 / Object.keys(values[0]).length);
+	const inserts = [];
+	for (let i = 0; i < values.length; i += ROWS_PER_INSERT) {
+		inserts.push(
+			db
+				.insert(eventsTable)
+				.values(values.slice(i, i + ROWS_PER_INSERT))
+				.returning()
+		);
+	}
+	const [first, ...rest] = inserts;
+	return (await db.batch([first, ...rest])).flat();
 }
 
 export async function updateEventText(db: DrizzleClient, id: number, text: string) {
