@@ -13,6 +13,8 @@
 
 	const store = createBudgetStore();
 	const budget = $derived(getBudget().current);
+	// Only read by the add forms, which can't submit without its ID, so load it up front.
+	$effect(() => void budget);
 
 	// --- View ---
 	let view = $state<'plan' | 'log'>('plan');

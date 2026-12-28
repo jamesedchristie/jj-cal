@@ -108,6 +108,8 @@
 		<ul class="todo-list" bind:this={listEl} {@attach sortable({ onReorder: handleItemsReorder })}>
 			{#each incomplete as item (item.id)}
 				{@const status = item.dueDate ? dueDateStatus(item.dueDate) : null}
+				{@const toggle = toggleItem.for(item.id)}
+				{@const remove = removeItem.for(item.id)}
 				{@const assignee = userById(item.assignedToId ?? null)}
 				<li data-id={item.id} class:overdue={status === 'overdue'}>
 					<span class="drag-handle" class:locked={!item.canEdit} aria-hidden="true">
@@ -127,9 +129,9 @@
 							/></svg
 						>
 					</span>
-					<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, true))}>
-						<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
-						<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'true')} />
+					<form {...toggle.enhance(store.toggleHandler(item.id, true))}>
+						<input {...toggle.fields.id.as('hidden', item.id)} />
+						<input {...toggle.fields.completed.as('hidden', 'true')} />
 						<button type="submit" class="check" aria-label="Mark complete" disabled={!item.canEdit}>
 							<svg
 								xmlns="http://www.w3.org/2000/svg"
@@ -146,8 +148,9 @@
 						</button>
 					</form>
 					{#if editingId === item.id && item.canEdit}
+						{@const edit = editItem.for(item.id)}
 						<form
-							{...editItem.enhance((ctx) => {
+							{...edit.enhance((ctx) => {
 								const input = ctx.form.elements.namedItem('text') as HTMLInputElement | null;
 								const newText = input?.value.trim() ?? '';
 								if (!newText || newText === item.text) {
@@ -159,10 +162,10 @@
 							})}
 							class="text-edit-form"
 						>
-							<input {...editItem.fields.id.as('hidden', item.id)} />
+							<input {...edit.fields.id.as('hidden', item.id)} />
 							<input
 								bind:this={editInputEl}
-								{...editItem.fields.text.as('text')}
+								{...edit.fields.text.as('text')}
 								value={item.text}
 								class="text-edit"
 								autocapitalize="sentences"
@@ -209,8 +212,8 @@
 						</span>
 					{/if}
 					{#if item.canEdit}
-						<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
-							<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
+						<form {...remove.enhance(store.removeHandler(item.id))}>
+							<input {...remove.fields.id.as('hidden', item.id)} />
 							<button type="submit" class="delete" aria-label="Delete task">
 								<svg
 									xmlns="http://www.w3.org/2000/svg"
@@ -237,11 +240,13 @@
 				<summary>{recentlyCompleted.length} completed</summary>
 				<ul class="todo-list completed">
 					{#each recentlyCompleted as item (item.id)}
+						{@const toggle = toggleItem.for(`done-${item.id}`)}
+						{@const remove = removeItem.for(`done-${item.id}`)}
 						{@const assignee = userById(item.assignedToId ?? null)}
 						<li>
-							<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, false))}>
-								<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
-								<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'false')} />
+							<form {...toggle.enhance(store.toggleHandler(item.id, false))}>
+								<input {...toggle.fields.id.as('hidden', item.id)} />
+								<input {...toggle.fields.completed.as('hidden', 'false')} />
 								<button
 									type="submit"
 									class="check done"
@@ -274,8 +279,8 @@
 								</span>
 							{/if}
 							{#if item.canEdit}
-								<form {...removeItem.for(item.id).enhance(store.removeHandler(item.id))}>
-									<input {...removeItem.for(item.id).fields.id.as('hidden', item.id)} />
+								<form {...remove.enhance(store.removeHandler(item.id))}>
+									<input {...remove.fields.id.as('hidden', item.id)} />
 									<button type="submit" class="delete" aria-label="Delete task">
 										<svg
 											xmlns="http://www.w3.org/2000/svg"
@@ -303,11 +308,13 @@
 				<summary>{archivedCompleted.length} archived</summary>
 				<ul class="todo-list completed">
 					{#each archivedCompleted as item (item.id)}
+						{@const toggle = toggleItem.for(`archive-${item.id}`)}
+						{@const remove = removeItem.for(`archive-${item.id}`)}
 						{@const assignee = userById(item.assignedToId ?? null)}
 						<li>
-							<form {...toggleItem.for(item.id).enhance(store.toggleHandler(item.id, false))}>
-								<input {...toggleItem.for(item.id).fields.id.as('hidden', item.id)} />
-								<input {...toggleItem.for(item.id).fields.completed.as('hidden', 'false')} />
+							<form {...toggle.enhance(store.toggleHandler(item.id, false))}>
+								<input {...toggle.fields.id.as('hidden', item.id)} />
+								<input {...toggle.fields.completed.as('hidden', 'false')} />
 								<button
 									type="submit"
 									class="check done"
@@ -340,8 +347,8 @@
 								</span>
 							{/if}
 							{#if item.canEdit}
-								<form {...removeItem.enhance(store.removeHandler(item.id))}>
-									<input {...removeItem.fields.id.as('hidden', item.id)} />
+								<form {...remove.enhance(store.removeHandler(item.id))}>
+									<input {...remove.fields.id.as('hidden', item.id)} />
 									<button type="submit" class="delete" aria-label="Delete task">
 										<svg
 											xmlns="http://www.w3.org/2000/svg"

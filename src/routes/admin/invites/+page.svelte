@@ -65,6 +65,7 @@
 		<ul class="invite-list">
 			{#each inviteList as invite (invite.id)}
 				{@const active = isActive(invite)}
+				{@const revoke = revokeInviteAction.for(invite.id)}
 				<li class="invite-item" class:inactive={!active}>
 					<div class="invite-meta">
 						<span class="token">{invite.token.slice(0, 12)}…</span>
@@ -85,11 +86,11 @@
 							<Button onclick={() => copyLink(invite.token)}>Copy link</Button>
 							<Button onclick={() => (qrToken = invite.token)}>QR code</Button>
 							<form
-								{...revokeInviteAction.enhance(({ form, submit }) =>
+								{...revoke.enhance(({ form, submit }) =>
 									enqueueOrSubmit(form, submit)
 								)}
 							>
-								<input {...revokeInviteAction.fields.id.as('hidden', invite.id)} />
+								<input {...revoke.fields.id.as('hidden', invite.id)} />
 								<Button type="submit">Revoke</Button>
 							</form>
 						</div>
