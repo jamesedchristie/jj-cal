@@ -49,6 +49,11 @@ export const accountsTable = sqliteTable('account', {
 	refreshToken: text('refresh_token'),
 	idToken: text('id_token'),
 	expiresAt: integer('expires_at', { mode: 'timestamp' }),
+	// Only used by OAuth providers, which we don't have, but better-auth 1.7+
+	// refuses to start without them.
+	accessTokenExpiresAt: integer('access_token_expires_at', { mode: 'timestamp' }),
+	refreshTokenExpiresAt: integer('refresh_token_expires_at', { mode: 'timestamp' }),
+	scope: text('scope'),
 	password: text('password'),
 	createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
 	updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull()
